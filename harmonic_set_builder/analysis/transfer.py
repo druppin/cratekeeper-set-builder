@@ -27,7 +27,7 @@ def export(store: AnalysisStore, out: Path, paths: Optional[Iterable[str]] = Non
     wanted = list(paths) if paths is not None else list(store.index())
     tracks = []
     for p in wanted:
-        a = store.get(p)
+        a = store.get(p, corrections=False)
         if a is None:
             continue
         try:
@@ -39,7 +39,8 @@ def export(store: AnalysisStore, out: Path, paths: Optional[Iterable[str]] = Non
             data = store.raw_get(p, backend, a.file_hash)
             if data is not None:
                 raw[backend] = data
-        tracks.append({"path": p, "size": size, "analysis": a.to_dict(), "raw": raw})
+        tracks.append({"path": p, "size": size, "analysis": a.to_dict(), "raw": raw,
+                       "correction": store.correction(p)})
     payload = {"format": FORMAT, "exported_at": datetime.now().isoformat(timespec="seconds"), "tracks": tracks}
     out = Path(out)
     tmp = out.with_name(out.name + ".tmp")
@@ -87,7 +88,9 @@ def import_file(store: AnalysisStore, path: Path, path_map: Optional[dict[str, s
             continue
         a = TrackAnalysis.from_dict(t["analysis"])
         a.track_path = p
-        mine = store.get(p)
+        if t.get("correction") and store.correction(p) is None:  # never overwrite corrections made here
+            store.save_correction(p, [tuple(x) for x in t["correction"]])
+        mine = store.get(p, corrections=False)
         if keep_newer and mine is not None and mine.analyzed_at > a.analyzed_at and \
                 mine.analyzer.split("+")[0] == a.analyzer.split("+")[0]:
             res.kept_newer += 1

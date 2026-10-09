@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
-from .labels import LABELS_TAG, Section, summary
+from .labels import LABELS_TAG, Section, manual_sections, summary
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS track_analysis (
@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS raw_cache (
   file_hash  TEXT NOT NULL,
   data       TEXT NOT NULL,
   PRIMARY KEY (track_path, backend)
+);
+CREATE TABLE IF NOT EXISTS corrections (
+  track_path TEXT PRIMARY KEY,
+  spans      TEXT NOT NULL,   -- JSON [[start_bar, end_bar, label], ...] from the DJ
+  saved_at   TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS exported_cues (
   mixxx_track_id INTEGER,
@@ -104,6 +109,7 @@ class TrackAnalysis:
     grid: str = ""  # where the beat grid came from: mixxx | allin1 | detected
     phrase_offset: int = 0  # bar (0-7) where the 8-bar phrases start; 1 = one pickup bar
     sections: list[Section] = field(default_factory=list)
+    corrected: bool = False  # sections come from the DJ's corrections, not the analyzer
     bars: list[dict] = field(default_factory=list)  # {"bar", "start_sec", energy, rms, low, ...}
 
     @property
@@ -119,14 +125,15 @@ class TrackAnalysis:
 
     def to_dict(self) -> dict:
         d = {k: getattr(self, k) for k in ("track_path", "file_hash", "analyzer", "analyzed_at", "mixxx_track_id",
-                                             "bpm", "first_downbeat", "duration", "grid", "phrase_offset", "bars")}
+                                             "bpm", "first_downbeat", "duration", "grid", "phrase_offset", "corrected", "bars")}
         d["sections"] = [s.to_dict() for s in self.sections]
         return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "TrackAnalysis":
         a = cls(**{k: d[k] for k in ("track_path", "file_hash", "analyzer") if k in d})
-        for k in ("analyzed_at", "mixxx_track_id", "bpm", "first_downbeat", "duration", "grid", "phrase_offset", "bars"):
+        for k in ("analyzed_at", "mixxx_track_id", "bpm", "first_downbeat", "duration", "grid", "phrase_offset",
+                  "corrected", "bars"):
             if k in d:
                 setattr(a, k, d[k])
         a.sections = [Section.from_dict(s) for s in d.get("sections") or []]
@@ -190,7 +197,17 @@ class AnalysisStore:
         with self.conn:
             self._delete(path)
 
-    def get(self, path: str) -> Optional[TrackAnalysis]:
+    def get(self, path: str, corrections: bool = True) -> Optional[TrackAnalysis]:
+        """The track's analysis; with ``corrections``, the DJ's corrected sections replace the analyzer's."""
+        a = self._get(path)
+        if a is not None and corrections:
+            spans = self.correction(path)
+            if spans is not None and a.bars:
+                a.sections = manual_sections(spans, a.bar_times, [b["energy"] for b in a.bars], a.duration)
+                a.corrected = True
+        return a
+
+    def _get(self, path: str) -> Optional[TrackAnalysis]:
         r = self.conn.execute(
             "SELECT track_path, file_hash, analyzer, analyzed_at, mixxx_track_id, bpm, first_downbeat, duration, grid, "
             "phrase_offset FROM track_analysis WHERE track_path = ?", (path,)).fetchone()
@@ -219,6 +236,9 @@ class AnalysisStore:
         for p, label, num, sb, eb, part in self.conn.execute(
                 "SELECT track_path, label, number, start_bar, end_bar, part FROM sections ORDER BY track_path, idx"):
             secs.setdefault(p, []).append(Section(label, num, sb, eb, 0, 0, 0, part=part or 1))
+        for p, spans in self.conn.execute("SELECT track_path, spans FROM corrections"):
+            secs[p] = [Section(lab, 1, a, b, 0, 0, 0) for a, b, lab in json.loads(spans)]
+            # (neighbours with one label join in summary(), which only needs labels and bars)
         return {
             p: IndexRow(h, an, at, summary(secs.get(p, [])))
             for p, h, an, at in self.conn.execute("SELECT track_path, file_hash, analyzer, analyzed_at FROM track_analysis")
@@ -250,6 +270,25 @@ class AnalysisStore:
         if changed:
             return "changed"
         return "current" if r[1].endswith(LABELS_TAG) else "outdated"
+
+    # ---------------------------------------------------------- corrections
+    def correction(self, path: str) -> Optional[list[tuple[int, int, str]]]:
+        r = self.conn.execute("SELECT spans FROM corrections WHERE track_path = ?", (path,)).fetchone()
+        return [tuple(x) for x in json.loads(r[0])] if r else None
+
+    def save_correction(self, path: str, spans: Iterable[tuple[int, int, str]]) -> None:
+        """The DJ's sections for this track. Kept across re-analysis; used everywhere instead."""
+        data = json.dumps([[int(a), int(b), str(lab)] for a, b, lab in sorted(spans)])
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO corrections VALUES (?,?,?)",
+                              (path, data, datetime.now().isoformat(timespec="seconds")))
+
+    def delete_correction(self, path: str) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM corrections WHERE track_path = ?", (path,))
+
+    def corrected_paths(self) -> list[str]:
+        return [r[0] for r in self.conn.execute("SELECT track_path FROM corrections ORDER BY track_path")]
 
     # ----------------------------------------------------------- raw cache
     def raw_get(self, path: str, backend: str, file_hash: str) -> Optional[dict]:

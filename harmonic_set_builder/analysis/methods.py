@@ -15,6 +15,7 @@ from .store import TrackAnalysis
 from .structure import RawStructure
 
 SAVED = "saved"
+MODEL = "model"  # the analyzer's sections when the DJ has corrected them
 MODEL_NAMES = {"allin1": "allin1 pop model", "raveform": "allin1 Raveform v1 (EDM)", "builtin": "Built-in"}
 CUEDETR = "cuedetr"
 
@@ -28,9 +29,11 @@ class MethodView:
     note: str = ""
 
 
-def available(raw_backends: set[str], has_analysis: bool) -> list[tuple[str, str]]:
+def available(raw_backends: set[str], has_analysis: bool, corrected: bool = False) -> list[tuple[str, str]]:
     """(key, title) of everything that can be shown for a track."""
-    out = [(SAVED, "Saved analysis")] if has_analysis else []
+    out = [(SAVED, "Your corrections" if corrected else "Saved analysis")] if has_analysis else []
+    if corrected:
+        out.append((MODEL, "Analyzer (before your corrections)"))
     for b, name in MODEL_NAMES.items():
         if b in raw_backends:
             if has_analysis:

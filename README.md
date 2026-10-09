@@ -160,6 +160,23 @@ track: the saved analysis, each model's raw output (allin1's pop labels, Ravefor
 with the model's confidence), each model run through the app's rules (rebuilt from the stored per-bar features,
 no audio needed) and CUE-DETR's cue points. Your Mixxx hot cues stay drawn on top.
 
+### Correcting sections
+
+In the Phrases view, **Edit** (next to *Show:*) lets you fix a track's sections: drag the yellow boundaries on the
+plot (they snap to bars), and right-click a section in the list to change its label, split it (at the last place
+you clicked on the plot, else in half) or merge it with a neighbour. **Save corrections** stores them in the app's
+own database, never Mixxx's. From then on they replace the analyzer's sections everywhere (Structure column, cue
+export, transition tips), survive re-analysis, travel with export/import, and show as *corrected* in the track
+list. *Show: Analyzer (before your corrections)* shows what the analyzer had; **Revert to analyzer** forgets them.
+
+Corrections are also ground truth:
+
+- `hsb benchmark` scores against your corrected sections where they exist (instead of hot cues), plus
+  **Labels right**: the share of bars each method labels the same as you.
+- `hsb export-corrections` writes every corrected track to `tests/fixtures/corrections.json` with the rules'
+  current agreement; `tests/test_corrections.py` then fails if a rule change makes any of them worse. Re-run
+  it after improving the rules to raise the bar.
+
 ### Moving results between computers
 
 `hsb export-analysis FILE.json.gz` writes every analyzed track with all saved model outputs; **Import…** in the

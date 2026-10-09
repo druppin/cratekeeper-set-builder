@@ -37,7 +37,7 @@ def _track_svg(t: dict, method_names: dict[str, str], bar: float) -> str:
     ends = [c for c in cues] + [p[0] for _, v in methods for p in v]
     dur = max(ends + [60.0]) * 1.03
     x = lambda s: LEFT + (W - LEFT - 10) * s / dur  # noqa: E731
-    rows = [("You (hot cues)", [(c, "", "you") for c in cues])]
+    rows = [("You (" + t.get("truth", "hot cues") + ")", [(c, "", "you") for c in cues])]
     for k, preds in methods:
         marks = []
         for p in preds:
@@ -68,13 +68,20 @@ def _track_svg(t: dict, method_names: dict[str, str], bar: float) -> str:
     return "".join(out)
 
 
+def _pct(x) -> str:
+    return "–" if x is None or x != x else f"{100 * x:.0f}%"  # x != x: NaN
+
+
 def render(data: dict, method_names: dict[str, str]) -> str:
     scores = data.get("scores", [])
-    head = ["Method", "Your cues found (±0.5 s)", "(±1 bar)", "Predictions near a cue", "Predictions/track"]
+    head = ["Method", "Your cues found (±0.5 s)", "(±1 bar)", "Predictions near a cue", "Predictions/track",
+            "Labels right"]
     rows = "".join(
         f"<tr><td>{html.escape(s['method'])}</td><td>{100 * s['recall_half_sec']:.0f}%</td>"
         f"<td>{100 * s['recall_bar']:.0f}%</td><td>{100 * s['precision_half_sec']:.0f}%</td>"
-        f"<td>{s['preds'] / max(s['tracks'], 1):.1f}</td></tr>" for s in scores)
+        f"<td>{s['preds'] / max(s['tracks'], 1):.1f}</td>"
+        f"<td>{_pct(s.get('label_accuracy'))}</td>"
+        f"</tr>" for s in scores)
     cards = []
     for t in data.get("tracks", []):
         bar = 240.0 / t["bpm"] if t.get("bpm") else 2.0

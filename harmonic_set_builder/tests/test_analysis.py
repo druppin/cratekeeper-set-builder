@@ -457,3 +457,61 @@ def test_tease_between_builds_is_a_build():
     assert [s[2] for s in labels._teases(spans)] == [BUILD, BUILD, BUILD, DROP]
     long_drop = [(0, 16, BUILD, "d"), (16, 48, DROP, "m"), (48, 56, BUILD, "d"), (56, 64, DROP, "m")]
     assert labels._teases(long_drop) == long_drop  # a real 32-bar drop isn't a tease
+
+
+# ------------------------------------------------------------- corrections
+def test_manual_sections_number_and_parts():
+    times = [i * 2.0 for i in range(64)]
+    energy = [0.5] * 64
+    secs = labels.manual_sections([(0, 16, INTRO), (16, 32, DROP), (32, 48, DROP), (48, 56, BREAKDOWN),
+                                   (56, 64, DROP)], times, energy, 128.0)
+    assert [s.name for s in secs] == ["Intro", "Drop 1", "Drop 1 b", "Breakdown", "Drop 2"]
+    assert all(s.source == "manual" for s in secs) and secs[-1].end_sec == 128.0
+    assert labels.spans_of(secs)[1] == (16, 32, DROP)
+
+
+def test_corrections_override_and_survive_reanalysis(tmp_path):
+    st = AnalysisStore(tmp_path / "a.sqlite")
+    a = _analysis("/m/t.mp3", [(INTRO, 0, 16), (DROP, 16, 64)])
+    st.save(a)
+    st.save_correction("/m/t.mp3", [(0, 8, INTRO), (8, 16, BUILD), (16, 64, DROP)])
+    got = st.get("/m/t.mp3")
+    assert got.corrected and [s.label for s in got.sections] == [INTRO, BUILD, DROP]
+    assert st.get("/m/t.mp3", corrections=False).sections[1].label == DROP
+    assert st.index()["/m/t.mp3"].summary == "I8 B8 D48"
+    st.save(a)  # re-analysis
+    assert st.get("/m/t.mp3").corrected
+    st.delete_correction("/m/t.mp3")
+    assert not st.get("/m/t.mp3").corrected and st.corrected_paths() == []
+
+
+def test_corrections_travel_but_never_overwrite(tmp_path):
+    from harmonic_set_builder.analysis import transfer
+
+    f = tmp_path / "t.mp3"
+    f.write_bytes(b"x" * 10)
+    desk = AnalysisStore(tmp_path / "d.sqlite")
+    a = _analysis(str(f), [(INTRO, 0, 16), (DROP, 16, 64)])
+    a.file_hash = file_signature(str(f))
+    desk.save(a)
+    desk.save_correction(str(f), [(0, 16, INTRO), (16, 64, GROOVE)])
+    out = tmp_path / "x.json.gz"
+    transfer.export(desk, out)
+    lap = AnalysisStore(tmp_path / "l.sqlite")
+    transfer.import_file(lap, out)
+    assert lap.correction(str(f)) == [(0, 16, INTRO), (16, 64, GROOVE)]
+    lap.save_correction(str(f), [(0, 64, DROP)])
+    transfer.import_file(lap, out, keep_newer=False)
+    assert lap.correction(str(f)) == [(0, 64, DROP)]  # the local correction wins
+
+
+def test_label_accuracy_and_correction_agreement():
+    from harmonic_set_builder.analysis import benchmark
+
+    times = [i * 2.0 for i in range(10)]
+    acc = benchmark.label_accuracy([(0, INTRO), (10, DROP)], [(0, INTRO), (8, DROP)], times)
+    assert acc == pytest.approx(0.9)  # bar at 8 s differs
+    fx = dict(REAL["krazka"], correction=[[0, 8, BUILD], [8, 40, DROP], [40, 48, BUILD], [48, 72, DROP],
+                                          [72, len(REAL["krazka"]["bars"]["energy"]), GROOVE]])
+    labels_ok, bounds_ok = benchmark.correction_agreement(fx)
+    assert labels_ok > 0.95 and bounds_ok == 1.0  # the rules already match this track

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..analysis import batch, methods, transfer, transitions
-from ..analysis.labels import BREAKDOWN, BUILD, DROP, GROOVE, INTRO, OUTRO, summary
+from ..analysis.labels import BREAKDOWN, BUILD, DJ_LABELS, DROP, GROOVE, INTRO, OUTRO, manual_sections, spans_of, summary
 from ..analysis.store import TrackAnalysis
 from ..analysis.structure import ALLIN1, BUILTIN, allin1_available
 from ..core.camelot import format_key
@@ -54,7 +54,7 @@ def section_color(label: str) -> QColor:
 
 COLS = ["#", "Artist", "Title", "Genre", "BPM", "Key", "Duration", "Structure", "Status"]
 C_POS, C_STRUCT, C_STATUS = 0, 7, 8
-STATUS_FILTERS = (("all", "All tracks"), ("new", "Not analyzed"), ("analyzed", "Analyzed"),
+STATUS_FILTERS = (("all", "All tracks"), ("new", "Not analyzed"), ("analyzed", "Analyzed"), ("corrected", "Corrected by you"),
                   ("changed", "Changed / outdated"), ("failed", "Failed"))
 PATH_ROLE = Qt.UserRole + 1
 SORT_ROLE = Qt.UserRole + 2
@@ -81,7 +81,7 @@ class TrackFilter(QSortFilterProxyModel):
     def filterAcceptsRow(self, row, parent) -> bool:
         if self.status != "all":
             st = self.sourceModel().index(row, C_STATUS, parent).data() or ""
-            ok = {"new": st in ("", "queued"), "analyzed": st == "analyzed", "changed": st in ("file changed", "outdated labels"),
+            ok = {"new": st in ("", "queued"), "analyzed": st in ("analyzed", "corrected"), "corrected": st == "corrected", "changed": st in ("file changed", "outdated labels"),
                   "failed": st.startswith("failed")}[self.status]
             if not ok:
                 return False
@@ -160,6 +160,7 @@ class AnalysisRunner(QObject):
 # ------------------------------------------------------------- the plot
 class StructurePlot(pg.PlotWidget):
     seek = Signal(float)
+    handleMoved = Signal(int, float)  # boundary index, where it was dropped (seconds)
 
     def __init__(self, parent=None):
         super().__init__(parent, background=theme.BASE, axisItems={"bottom": TimeAxis("bottom")})
@@ -177,6 +178,7 @@ class StructurePlot(pg.PlotWidget):
         pi.addItem(self.playhead, ignoreBounds=True)
         self._items = []
         self._cue_items = []
+        self._handles = []
         self.scene().sigMouseClicked.connect(self._clicked)
 
     def show_analysis(self, a: Optional[TrackAnalysis], sections=None, points=()) -> None:
@@ -214,6 +216,20 @@ class StructurePlot(pg.PlotWidget):
             pi.addItem(it)
             self._items.append(it)
         pi.setXRange(0, a.duration, padding=0.01)
+
+    def show_handles(self, times: list[float]) -> None:
+        """Draggable section boundaries for editing (empty list: none)."""
+        pi = self.getPlotItem()
+        for it in self._handles:
+            pi.removeItem(it)
+        self._handles = []
+        for i, t in enumerate(times):
+            line = pg.InfiniteLine(t, angle=90, movable=True, pen=pg.mkPen(QColor("#ffd24a"), width=3),
+                                   hoverPen=pg.mkPen(QColor("#ffffff"), width=4))
+            line.setToolTip("Drag to move this boundary (snaps to bars)")
+            line.sigPositionChangeFinished.connect(lambda ln, i=i: self.handleMoved.emit(i, ln.value()))
+            pi.addItem(line, ignoreBounds=True)
+            self._handles.append(line)
 
     def show_cues(self, cues: list[dict], duration: float = 0.0) -> None:
         """Your hot cues from Mixxx as dashed lines numbered like Mixxx's pads, to compare with the sections."""
@@ -384,6 +400,20 @@ class PhrasesView(QWidget):
         self.method = QComboBox()
         self.method.setToolTip("Compare analyzers on this track: the saved analysis, each model's raw output, "
                                "each model through the app's rules, and CUE-DETR's cue points")
+        self.editing = False
+        self.edit_spans: list[list] = []
+        self.cursor_sec: Optional[float] = None
+        self.edit_btn = QPushButton("Edit")
+        self.edit_btn.setCheckable(True)
+        self.edit_btn.setToolTip("Correct the sections: drag boundaries on the plot; right-click a section in the "
+                                 "list to change its label, split or merge it. Your corrections are used for "
+                                 "cue export and kept when the track is re-analyzed.")
+        self.edit_btn.toggled.connect(self._toggle_edit)
+        self.save_btn = QPushButton("Save corrections")
+        self.save_btn.clicked.connect(self._save_edit)
+        self.revert_btn = QPushButton("Revert to analyzer")
+        self.revert_btn.setToolTip("Forget your corrections for this track")
+        self.revert_btn.clicked.connect(self._revert)
         self.method.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.method.setMinimumContentsLength(28)
         self.method.currentIndexChanged.connect(lambda _i: self._show_method())
@@ -400,6 +430,7 @@ class PhrasesView(QWidget):
         self.plot = StructurePlot()
         self.plot.setMinimumHeight(170)
         self.plot.seek.connect(self._seek)
+        self.plot.handleMoved.connect(self._handle_moved)
         legend = QLabel("  ".join(f"<span style='color:{c.name()}'>■</span> {lab}" for lab, c in SECTION_COLORS.items())
                         + "   <span style='color:#e08c1a'>━</span> energy   "
                           "<span style='color:#6a6a8a'>┅</span> kick/bass   ┆ your Mixxx hot cues"
@@ -414,6 +445,8 @@ class PhrasesView(QWidget):
         self.sections.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.sections.cellDoubleClicked.connect(self._section_activated)
         self.sections.setToolTip("Double-click to play from the start of a section")
+        self.sections.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.sections.customContextMenuRequested.connect(self._section_menu)
         self.trans = QTextBrowser()
         self.trans.setOpenLinks(False)
         self.flow = FlowPlot()
@@ -437,6 +470,10 @@ class PhrasesView(QWidget):
         head.addWidget(self.title, 1)
         head.addWidget(QLabel("Show:"))
         head.addWidget(self.method)
+        head.addWidget(self.edit_btn)
+        head.addWidget(self.save_btn)
+        head.addWidget(self.revert_btn)
+        self.save_btn.hide()
         rv.addLayout(head)
         rv.addWidget(self.info)
         rv.addWidget(self.method_note)
@@ -552,15 +589,17 @@ class PhrasesView(QWidget):
         keep = self.current.location if self.current else None
         self.tracks = self._source_tracks()
         index = self.store.index()
+        corrected = set(self.store.corrected_paths())
         notation = self.ctrl.settings.key_notation
         self.model.setRowCount(0)
         is_set = self.focus_key == SET_KEY
         for i, t in enumerate(self.tracks):
             row = index.get(t.location)
-            st = self.status.get(t.location) or ("analyzed" if row else "")
+            st = self.status.get(t.location) or (("corrected" if t.location in corrected else "analyzed") if row else "")
             if row and not self.status.get(t.location):
-                st = {"changed": "file changed", "outdated": "outdated labels"}.get(
-                    self.store.status(t.location, row.analyzer.split("==")[0]), st)
+                state = self.store.status(t.location, row.analyzer.split("==")[0])
+                if not (state == "outdated" and t.location in corrected):  # your labels replace the analyzer's
+                    st = {"changed": "file changed", "outdated": "outdated labels"}.get(state, st)
             dur = f"{int(t.duration // 60)}:{int(t.duration % 60):02d}" if t.duration else ""
             vals = [str(i + 1) if is_set else "", t.artist, t.title, t.genre, f"{t.bpm:.1f}" if t.bpm else "?",
                     format_key(t.key, notation), dur, row.summary if row else "", st]
@@ -585,7 +624,7 @@ class PhrasesView(QWidget):
         self._update_tabs()
 
     def _style_status(self, it: QStandardItem, st: str) -> None:
-        colors = {"analyzed": theme.BAND_COLORS["safe"], "analyzing…": theme.ACCENT, "queued": theme.DIM,
+        colors = {"analyzed": theme.BAND_COLORS["safe"], "corrected": QColor("#ffd24a"), "analyzing…": theme.ACCENT, "queued": theme.DIM,
                   "file changed": theme.BAND_COLORS["caution"], "outdated labels": theme.BAND_COLORS["caution"]}
         if st == "outdated labels":
             it.setToolTip("Labeled by older rules: “Analyze all new” re-labels it in seconds from the saved model output")
@@ -637,7 +676,11 @@ class PhrasesView(QWidget):
         keep = self.method.currentData()
         self.method.blockSignals(True)
         self.method.clear()
-        for key, title in methods.available(set(self.store.raw_backends(t.location)), a is not None):
+        if self.editing:
+            self.edit_btn.setChecked(False)  # another track: drop unsaved edits
+        corrected = bool(a and a.corrected)
+        self.revert_btn.setVisible(corrected)
+        for key, title in methods.available(set(self.store.raw_backends(t.location)), a is not None, corrected):
             self.method.addItem(title, key)
         self.method.setCurrentIndex(max(0, self.method.findData(keep)))
         self.method.setEnabled(self.method.count() > 1)
@@ -655,16 +698,25 @@ class PhrasesView(QWidget):
         if key != methods.SAVED:
             backend = key.split(":")[0]
             raw = self.store.raw_get(t.location, backend, self.store.raw_backends(t.location).get(backend, ""))
-        view = methods.build(key, a, raw)
+        if key == methods.MODEL:
+            model = self.store.get(t.location, corrections=False)
+            view = methods.MethodView(key, "Analyzer (before your corrections)", model.sections if model else [],
+                                      note="What the analyzer found; your corrections replace it everywhere.")
+        else:
+            view = methods.build(key, a, raw)
         self.view_sections = view.sections
         self.method_note.setText(view.note)
         self.method_note.setVisible(bool(view.note) and key != methods.SAVED)
         self.plot.show_analysis(a, view.sections, view.points)
+        self.plot.show_handles([])
         self.plot.show_cues(self._hot_cues(t), (a.duration if a else 0.0) or t.duration)
         self._playhead(self.preview.player.position())
+        self._fill_sections(view.sections, view.points)
+
+    def _fill_sections(self, sections, points=()) -> None:
         rows = [(s.name, s.start_sec, str(s.start_bar + 1), str(s.bars), f"{s.mean_energy:.2f}", s.source, s.label)
-                for s in view.sections] + \
-               [(f"Cue {i + 1}", p, "", "", "", "CUE-DETR", "") for i, p in enumerate(view.points)]
+                for s in sections] + \
+               [(f"Cue {i + 1}", p, "", "", "", "CUE-DETR", "") for i, p in enumerate(points)]
         self.view_starts = [r[1] for r in rows]
         self.sections.setRowCount(len(rows))
         for r, (name, start, bar, bars, energy, src, label) in enumerate(rows):
@@ -754,8 +806,124 @@ class PhrasesView(QWidget):
 
     # ------------------------------------------------------------- audio
     def _seek(self, sec: float) -> None:
+        self.cursor_sec = sec
         if self.current:
             self.preview.preview_at(self.current, max(0.0, sec))
+
+    # ---------------------------------------------------------- editing
+    def _toggle_edit(self, on: bool) -> None:
+        a = self.analysis
+        if on and (a is None or not a.bars):
+            QMessageBox.information(self, "Edit sections", "Analyze the track first: corrections build on its bars.")
+            self.edit_btn.setChecked(False)
+            return
+        self.editing = on
+        self.save_btn.setVisible(on)
+        self.method.setEnabled(not on and self.method.count() > 1)
+        self.edit_btn.setText("Cancel editing" if on else "Edit")
+        if on:
+            self.method.blockSignals(True)
+            self.method.setCurrentIndex(max(0, self.method.findData(methods.SAVED)))
+            self.method.blockSignals(False)
+            self.edit_spans = [list(x) for x in spans_of(a.sections)]
+            self.method_note.setText("Editing: drag the yellow boundaries; right-click a section in the list to "
+                                     "relabel, split (at the last place you clicked on the plot) or merge it.")
+            self.method_note.show()
+            self._redraw_edit()
+        else:
+            self.edit_spans = []
+            self._show_method()
+
+    def _edit_sections(self):
+        a = self.analysis
+        return manual_sections([tuple(x) for x in self.edit_spans], a.bar_times, [b["energy"] for b in a.bars],
+                               a.duration)
+
+    def _redraw_edit(self) -> None:
+        a = self.analysis
+        secs = self._edit_sections()
+        self.view_sections = secs
+        self.plot.show_analysis(a, secs)
+        self.plot.show_handles([s.start_sec for s in secs[1:]])
+        self.plot.show_cues(self._hot_cues(self.current), a.duration)
+        self._fill_sections(secs)
+
+    def _nearest_bar(self, sec: float) -> int:
+        times = self.analysis.bar_times
+        return min(range(len(times)), key=lambda i: abs(times[i] - sec))
+
+    def _handle_moved(self, i: int, sec: float) -> None:
+        if not self.editing or not (0 <= i < len(self.edit_spans) - 1):
+            return
+        left, right = self.edit_spans[i], self.edit_spans[i + 1]
+        bar = max(left[0] + 1, min(right[1] - 1, self._nearest_bar(sec)))
+        left[1] = right[0] = bar
+        self._redraw_edit()
+
+    def _section_menu(self, pos) -> None:
+        row = self.sections.rowAt(pos.y())
+        if not self.editing or not (0 <= row < len(self.edit_spans)):
+            return
+        m = QMenu(self)
+        lab = m.addMenu("Label")
+        for name in DJ_LABELS:
+            act = lab.addAction(name, lambda n=name: self._relabel(row, n))
+            act.setCheckable(True)
+            act.setChecked(self.edit_spans[row][2] == name)
+        m.addAction("Split here" if self._cursor_in(row) else "Split in half", lambda: self._split(row))
+        if row + 1 < len(self.edit_spans):
+            m.addAction("Merge with next", lambda: self._merge(row))
+        if row > 0:
+            m.addAction("Merge with previous", lambda: self._merge(row - 1))
+        m.exec(self.sections.viewport().mapToGlobal(pos))
+
+    def _relabel(self, row: int, label: str) -> None:
+        self.edit_spans[row][2] = label
+        self._redraw_edit()
+
+    def _cursor_in(self, row: int) -> bool:
+        if self.cursor_sec is None:
+            return False
+        a, b, _ = self.edit_spans[row]
+        return a < self._nearest_bar(self.cursor_sec) < b
+
+    def _split(self, row: int) -> None:
+        a, b, lab = self.edit_spans[row]
+        if b - a < 2:
+            return
+        at = self._nearest_bar(self.cursor_sec) if self._cursor_in(row) else a + max(1, (b - a) // 2)
+        self.edit_spans[row:row + 1] = [[a, at, lab], [at, b, lab]]
+        self._redraw_edit()
+
+    def _merge(self, row: int) -> None:
+        a, _, lab = self.edit_spans[row]
+        _, b, _ = self.edit_spans[row + 1]
+        self.edit_spans[row:row + 2] = [[a, b, lab]]
+        self._redraw_edit()
+
+    def _save_edit(self) -> None:
+        if not (self.editing and self.current):
+            return
+        self.store.save_correction(self.current.location, [tuple(x) for x in self.edit_spans])
+        self.edit_btn.setChecked(False)
+        self._after_correction("Saved your corrections: cue export, the Structure column and transition tips use "
+                               "them now, and re-analysis keeps them.")
+
+    def _revert(self) -> None:
+        if self.current is None or self.store.correction(self.current.location) is None:
+            return
+        if QMessageBox.question(self, "Revert to analyzer", "Forget your corrections for this track?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.store.delete_correction(self.current.location)
+        self._after_correction("Reverted to the analyzer's sections.")
+
+    def _after_correction(self, msg: str) -> None:
+        self.ctrl.refresh_structure_index()
+        self._dirty = True
+        self.refresh()
+        self._row_changed(self.table.currentIndex())
+        self.ctrl.message.emit(msg)
 
     def _section_activated(self, row: int, _col: int) -> None:
         starts = getattr(self, "view_starts", [])

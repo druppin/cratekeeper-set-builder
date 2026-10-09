@@ -135,6 +135,35 @@ def cmd_export_analysis(env: Env, a) -> int:
     return 0
 
 
+def cmd_export_corrections(env: Env, a) -> int:
+    """Corrected tracks → regression fixtures (bars, allin1 output, your sections, and how well
+    the rules match them today). tests/test_corrections.py fails if a rule change does worse."""
+    out = Path(a.out or Path(__file__).parent / "tests" / "fixtures" / "corrections.json")
+    data = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else {}
+    n = 0
+    for p in env.store.corrected_paths():
+        an = env.store.get(p, corrections=False)
+        raws = env.store.raw_backends(p)
+        if an is None or not an.bars or "allin1" not in raws:
+            print(f"skip (needs an allin1 analysis): {p}")
+            continue
+        raw = env.store.raw_get(p, "allin1", raws["allin1"])
+        fx = {"track": Path(p).stem, "duration": an.duration, "bpm": an.bpm,
+              "bars": {k: [b.get(k) for b in an.bars] for k in
+                       ("start_sec", "energy", "rms", "low", "high", "centroid", "onsets", "low_db")},
+              "allin1_segments": [{k: s[k] for k in ("start", "end", "label")} for s in raw["segments"]],
+              "correction": [list(x) for x in env.store.correction(p)]}
+        fx["baseline"] = dict(zip(("labels", "boundaries"), benchmark.correction_agreement(fx)))
+        data[Path(p).stem] = fx
+        n += 1
+        print(f"{Path(p).stem}: rules get {100 * fx['baseline']['labels']:.0f}% of bars and "
+              f"{100 * fx['baseline']['boundaries']:.0f}% of boundaries right")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
+    print(f"Wrote {n} corrected track(s) to {out}")
+    return 0
+
+
 def cmd_import_analysis(env: Env, a) -> int:
     path_map = dict(m.split("=", 1) for m in (a.map or []))
     r = transfer.import_file(env.store, Path(a.file), path_map)
@@ -320,17 +349,23 @@ def cmd_benchmark(env: Env, a) -> int:
     grids = mixxx_db.load_grids(env.snapshot, [t.id for t in tracks])
     a1_python, cd_python = env.allin1_python(), str(default_cuedetr_python(env.data_dir))
     report, items = [], {k: [] for k in METHOD_NAMES}
+    label_items: dict[str, list[float]] = {}
     for n, t in enumerate(tracks, 1):
         if not os.path.isfile(t.location):
             print(f"[{n}/{len(tracks)}] {t.display}: skipped, file not found (drive unplugged?)", flush=True)
             continue
         try:
             refs = sorted(c["start"] for c in cues[t.id] if c["type"] == mixxx_cues.HOTCUE and c["start"] is not None)
+            mine = env.store.get(t.location) if env.store.correction(t.location) is not None else None
+            truth = "hot cues"
+            if mine is not None:  # your corrected sections beat hot cues as the reference
+                refs = [s.start_sec for s in mine.sections if s.start_sec > 0]
+                truth = "your corrections"
             bar = 240.0 / t.bpm if t.bpm else 2.0
             sig = batch.file_signature(t.location)
-            print(f"[{n}/{len(tracks)}] {t.display}: {len(refs)} hot cues", flush=True)
+            print(f"[{n}/{len(tracks)}] {t.display}: {len(refs)} reference points ({truth})", flush=True)
             entry = {"track": t.display, "genre": t.genre, "bpm": t.bpm, "path": t.location, "hot_cues": refs,
-                     "methods": {}, "timing": {}}
+                     "truth": truth, "methods": {}, "timing": {}}
             job = lambda backend, raw=None: pipeline.Job(t.location, t.id, t.bpm, grids.get(t.id), backend, a1_python, raw)  # noqa: E731
 
             best = None  # saved as the track's analysis, so the run can be exported and imported
@@ -376,10 +411,14 @@ def cmd_benchmark(env: Env, a) -> int:
                 batch.store_result(env.store, best)
             for k, preds in entry["methods"].items():
                 items[k].append((refs, [p[0] for p in preds if p[0] > 0.01], bar))
+                if mine is not None and ":" not in k and k != "cuedetr":  # methods that give DJ labels
+                    truth_secs = [(s.start_sec, s.label) for s in mine.sections]
+                    acc = benchmark.label_accuracy([(p[0], p[1]) for p in preds], truth_secs, mine.bar_times)
+                    label_items.setdefault(k, []).append(acc)
             report.append(entry)
         except OSError as e:  # e.g. the drive went away mid-track: score what we have
             print(f"     skipped: {e}", flush=True)
-    scores = [benchmark.score(METHOD_NAMES[k], v) for k, v in items.items() if v]
+    scores = [benchmark.score(METHOD_NAMES[k], v, label_items.get(k, ())) for k, v in items.items() if v]
     text = benchmark.table(scores)
     print("\n" + text)
     out = Path(a.out or env.data_dir / "benchmark" / "latest.json")
@@ -431,6 +470,8 @@ def main(argv=None) -> int:
 
     xa = sub.add_parser("export-analysis", help="write all analysis results to a file (for another machine)")
     xa.add_argument("out", help="e.g. /mnt/e/hsb-analysis.json.gz")
+    ec = sub.add_parser("export-corrections", help="turn your corrected tracks into regression tests")
+    ec.add_argument("--out", help="default: tests/fixtures/corrections.json in the package")
     ia = sub.add_parser("import-analysis", help="load analysis results exported on another machine")
     ia.add_argument("file")
     ia.add_argument("--map", nargs="+", help="path prefix rewrites, FROM=TO")
@@ -450,7 +491,7 @@ def main(argv=None) -> int:
     try:
         return {"analyze": cmd_analyze, "show": cmd_show, "export-cues": cmd_export_cues,
                 "validate": cmd_validate, "benchmark": cmd_benchmark,
-                "export-analysis": cmd_export_analysis, "import-analysis": cmd_import_analysis}[a.cmd](env, a)
+                "export-analysis": cmd_export_analysis, "export-corrections": cmd_export_corrections, "import-analysis": cmd_import_analysis}[a.cmd](env, a)
     finally:
         env.store.close()
 

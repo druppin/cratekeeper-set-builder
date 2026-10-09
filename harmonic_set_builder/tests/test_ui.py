@@ -426,3 +426,35 @@ def test_phrases_method_picker_switches_views(win):
     assert pv.sections.item(1, 0).text() == "chorus" and not pv.method_note.isHidden()
     pv.method.setCurrentIndex(items.index("cuedetr"))
     assert pv.sections.rowCount() == 1 and pv.sections.item(0, 0).text() == "Cue 1"
+
+
+def test_corrections_editor(win, qtbot, monkeypatch):
+    from harmonic_set_builder.ui.sources import LIBRARY_KEY
+
+    t = win.ctrl.library.tracks[1]
+    store = win.ctrl.analysis_store
+    store.save(_fake_analysis(t.location, [("Intro", 0, 16), ("Drop", 16, 64)]))
+    pv = win.phrases
+    win.show_view(1)
+    pv.set_source(LIBRARY_KEY)
+    pv._select_path(t.location)
+    pv.edit_btn.setChecked(True)
+    assert pv.editing and not pv.save_btn.isHidden() and len(pv.plot._handles) == 1
+    pv._handle_moved(0, 8 * 2.0 + 0.4)  # drag the Intro/Drop boundary to bar 8 (snaps)
+    assert pv.edit_spans == [[0, 8, "Intro"], [8, 64, "Drop"]]
+    pv.cursor_sec = 32.0  # clicked at bar 16 on the plot
+    pv._split(1)
+    pv._relabel(1, "Build")
+    assert pv.edit_spans == [[0, 8, "Intro"], [8, 16, "Build"], [16, 64, "Drop"]]
+    pv._merge(0)
+    pv._split(0)  # no cursor inside: in half
+    pv._relabel(1, "Build")
+    pv._save_edit()
+    assert store.correction(t.location) == [(0, 8, "Intro"), (8, 16, "Build"), (16, 64, "Drop")]
+    assert not pv.editing and pv.model.item(0, 8).text() == "corrected"
+    assert [pv.method.itemData(i) for i in range(pv.method.count())][:2] == ["saved", "model"]
+    from harmonic_set_builder.ui import columns as C
+    assert C.STRUCTURE[t.location] == "I8 B8 D48"
+    monkeypatch.setattr("harmonic_set_builder.ui.phrases.QMessageBox.question", lambda *a, **k: 16384)  # Yes
+    pv._revert()
+    assert store.correction(t.location) is None

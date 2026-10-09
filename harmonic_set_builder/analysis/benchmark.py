@@ -63,6 +63,44 @@ def cluster_candidates(cands: Sequence[Sequence[float]], gap: float = 0.5, min_s
     return times
 
 
+def correction_agreement(fixture: dict) -> tuple[float, float]:
+    """For an exported correction (see ``hsb export-corrections``): how well the current rules
+    reproduce it, as (share of bars labeled the same, share of boundaries found within a bar)."""
+    from .energy import from_bars
+    from .labels import to_sections
+    from .structure import RawStructure
+
+    cols = fixture["bars"]
+    bars = [{k: cols[k][i] for k in cols} for i in range(len(cols["energy"]))]
+    f = from_bars(bars, fixture["duration"])
+    raw = RawStructure("allin1", segments=fixture["allin1_segments"])
+    secs = to_sections(raw, f, fixture["duration"])
+    times = list(f.starts)
+    truth = [(times[a] if a < len(times) else fixture["duration"], lab) for a, _b, lab in fixture["correction"]]
+    truth[0] = (0.0, truth[0][1])
+    acc = label_accuracy([(s.start_sec, s.label) for s in secs], truth, times)
+    bar = 240.0 / fixture["bpm"] if fixture.get("bpm") else 2.0
+    refs = [t for t, _ in truth[1:]]
+    m = match(refs, [s.start_sec for s in secs if s.start_sec > 0], bar)
+    return acc, (m.hits / m.refs if m.refs else 1.0)
+
+
+def label_accuracy(pred: Sequence[tuple[float, str]], truth: Sequence[tuple[float, str]],
+                   bar_times: Sequence[float]) -> float:
+    """Share of bars whose predicted section label matches the reference (parts don't matter)."""
+    def label_at(sections, t):
+        lab = None
+        for start, label in sections:
+            if start <= t + 1e-6:
+                lab = label
+        return lab
+    if not bar_times or not truth:
+        return 0.0
+    mids = [t for t in bar_times]
+    ok = sum(1 for t in mids if label_at(pred, t) == label_at(truth, t))
+    return ok / len(mids)
+
+
 @dataclass
 class Score:
     method: str
@@ -73,18 +111,21 @@ class Score:
     recall_bar: float
     precision_half_sec: float
     median_error: float  # seconds, of hits within a bar
+    label_accuracy: float = float("nan")  # on tracks you've corrected (bars with the right label)
 
     def row(self) -> list[str]:
         return [self.method, f"{100 * self.recall_half_sec:.0f}%", f"{100 * self.recall_bar:.0f}%",
                 f"{100 * self.precision_half_sec:.0f}%", f"{self.preds / max(self.tracks, 1):.1f}",
-                f"{self.median_error:.2f}s" if self.median_error == self.median_error else "–"]
+                f"{self.median_error:.2f}s" if self.median_error == self.median_error else "–",
+                f"{100 * self.label_accuracy:.0f}%" if self.label_accuracy == self.label_accuracy else "–"]
 
 
 HEADER = ["Method", "Your cues found (±0.5 s)", "(±1 bar)", "Predictions near a cue", "Predictions/track",
-          "Median offset"]
+          "Median offset", "Labels right"]
 
 
-def score(method: str, items: Sequence[tuple[Sequence[float], Sequence[float], float]]) -> Score:
+def score(method: str, items: Sequence[tuple[Sequence[float], Sequence[float], float]],
+          label_accs: Sequence[float] = ()) -> Score:
     """``items``: (reference times, predicted times, bar length in seconds) per track."""
     half = [match(r, p, 0.5) for r, p, _ in items]
     bar = [match(r, p, b) for r, p, b in items]
@@ -95,7 +136,8 @@ def score(method: str, items: Sequence[tuple[Sequence[float], Sequence[float], f
                  sum(m.hits for m in half) / refs if refs else 0.0,
                  sum(m.hits for m in bar) / refs if refs else 0.0,
                  sum(m.used for m in half) / preds if preds else 0.0,
-                 float(np.median(errs)) if errs else float("nan"))
+                 float(np.median(errs)) if errs else float("nan"),
+                 float(np.mean(label_accs)) if len(label_accs) else float("nan"))
 
 
 def table(scores: Sequence[Score]) -> str:

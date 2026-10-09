@@ -267,6 +267,38 @@ def to_sections(raw: RawStructure, f: BarFeatures, duration: float, source: str 
     return out
 
 
+def manual_sections(spans: list[tuple[int, int, str]], bar_times: list[float], energy: list[float],
+                    duration: float) -> list[Section]:
+    """Sections from the DJ's corrections: (start bar, end bar, label). Neighbours with the
+    same label are parts of one section (Drop 1, Drop 1 b), like the model's phrase changes."""
+    spans = sorted((a, b, lab) for a, b, lab in spans if b > a)
+    groups: list[list[tuple[int, int]]] = []
+    glabels: list[str] = []
+    for a, b, lab in spans:
+        if glabels and glabels[-1] == lab and groups[-1][-1][1] == a:
+            groups[-1].append((a, b))
+        else:
+            groups.append([(a, b)])
+            glabels.append(lab)
+    n = len(bar_times)
+    total = {lab: glabels.count(lab) for lab in set(glabels)}
+    counts: dict[str, int] = {}
+    out = []
+    for lab, parts in zip(glabels, groups):
+        counts[lab] = counts.get(lab, 0) + 1
+        for part, (a, b) in enumerate(parts, 1):
+            start = 0.0 if a == 0 else (bar_times[a] if a < n else duration)
+            end = bar_times[b] if b < n else duration
+            e = float(np.mean(energy[a:b])) if a < min(b, n) else 0.0
+            out.append(Section(lab, counts[lab], a, b, start, end, round(e, 4), MANUAL, total[lab] > 1, part))
+    return out
+
+
+def spans_of(sections: list[Section]) -> list[tuple[int, int, str]]:
+    """(start bar, end bar, label) of each section or part: what a correction stores."""
+    return [(s.start_bar, s.end_bar, s.label) for s in sections]
+
+
 def _teases(spans: list[tuple[int, int, str, str]]) -> list[tuple[int, int, str, str]]:
     """A short "drop" between two builds is a tease: the music says drop, then builds again
     before the real one. Label it a build too (it stays visible as a part of the build)."""
