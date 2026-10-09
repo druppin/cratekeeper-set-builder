@@ -19,7 +19,7 @@ DJ_LABELS = (INTRO, BUILD, DROP, BREAKDOWN, GROOVE, OUTRO)
 MODEL, DERIVED, MANUAL = "model", "derived", "manual"
 # Bump when the labeling rules change: older results get re-labeled from the cached
 # model output (fast; allin1 isn't re-run).
-LABELS_VERSION = 4
+LABELS_VERSION = 5
 LABELS_TAG = f"+labels{LABELS_VERSION}"
 
 DROP_ENERGY = 0.55  # chorus at or above this mean energy is a Drop
@@ -27,11 +27,15 @@ BODY_DROP_ENERGY = 0.7  # verse/inst/solo this energetic with the kick in is a D
 # ...and either way only within DROP_MARGIN of the track's loudest section: a 0.8 groove
 # isn't a drop in a track whose drops sit at 0.95.
 DROP_MARGIN = 0.12
+JUMP_MARGIN = 0.2  # a jump only makes a drop if its loud bars get this close to the loudest sections
+VERSE_MARGIN = 0.05  # verse/inst/solo must be this close to the loudest to count as a drop: the model
+#                      itself says "not the chorus" (GOT REAL's loud opening groove is a "verse")
 SILENT = 0.15  # a stretch this quiet is a breakdown, not (the start of) a build
 BREAK_ENERGY = 0.5  # break/bridge below this (or without kick) is a Breakdown
 EDGE_ENERGY = 0.6  # Groove before the first / after the last Drop below this joins Intro / Outro
 PHRASE = 8  # bars; boundaries within SNAP_BARS of a multiple snap onto it
 SNAP_BARS = 1
+GRID = 4  # bars: every boundary sits on this grid from the track's phrase start
 MIN_BARS = 4  # shorter sections (except builds) merge into a neighbour
 
 
@@ -80,10 +84,15 @@ def phrase_offset(boundaries: list[int]) -> int:
 
 
 def snap_bar(t: float, bars: np.ndarray, offset: int = 0) -> int:
-    """Nearest downbeat, then onto the track's 8-bar phrase grid if that's within a bar."""
+    """Nearest downbeat, then onto the track's phrase grid: the 8-bar line if it's within a
+    bar, else the nearest 4-bar line (EDM sections come in multiples of 4 bars)."""
     b = nearest_bar(t, bars)
     p = int(round((b - offset) / PHRASE)) * PHRASE + offset
-    return p if abs(p - b) <= SNAP_BARS and 0 <= p < len(bars) else b
+    if abs(p - b) <= SNAP_BARS and 0 <= p < len(bars):
+        return p
+    # Halfway between two lines goes to the earlier one: the model marks changes slightly late.
+    q = int(np.ceil((b - offset) / GRID - 0.5)) * GRID + offset
+    return q if 0 <= q < len(bars) else b
 
 
 def _segments(raw: RawStructure) -> list[dict]:
@@ -117,7 +126,9 @@ def _raw_bounds(raw: RawStructure, bars: np.ndarray, offset: int) -> list[tuple[
 def _map(label: str, e: float, kick: float, top: float = 0.0) -> str:
     """``top``: the track's loudest section energy (drops are judged relative to it)."""
     drop_level = max(DROP_ENERGY, top - DROP_MARGIN)
-    body_level = max(BODY_DROP_ENERGY, top - DROP_MARGIN)
+    # "inst" in dance music is usually the drop itself; "verse"/"solo" mean the model heard
+    # something other than the main section, so they must be right at the top to count.
+    body_level = max(BODY_DROP_ENERGY, top - (DROP_MARGIN if label == "inst" else VERSE_MARGIN))
     if label == "intro":
         return INTRO
     if label == "outro":
@@ -178,7 +189,8 @@ def to_sections(raw: RawStructure, f: BarFeatures, duration: float, source: str 
     for i in range(1, len(spans)):
         a, b, _ = spans[i]
         loud = float(np.percentile(f.energy[a:b], 75))  # a drop may open with a few sparse bars
-        if labels[i] == GROOVE and labels[i - 1] != DROP and loud >= seg_e[i - 1] + 0.4 and seg_k[i] >= 0.6:
+        if labels[i] == GROOVE and labels[i - 1] != DROP and loud >= seg_e[i - 1] + 0.4 and seg_k[i] >= 0.6 \
+                and loud >= top - JUMP_MARGIN:  # a build rising out of silence jumps too, but not to drop level
             labels[i] = DROP
 
     # The track winding down: a final section that steps clearly down from the drop before
@@ -214,6 +226,15 @@ def to_sections(raw: RawStructure, f: BarFeatures, duration: float, source: str 
             else:
                 break
 
+    # Near silence mid-track is a breakdown, whatever the model called it.
+    for i in range(1, len(spans) - 1):
+        if seg_e[i] < SILENT and labels[i] in (GROOVE, DROP):
+            labels[i] = BREAKDOWN
+
+    # Whatever opens the track (before any build or drop) is its intro, kick or no kick.
+    if labels and labels[0] in (BREAKDOWN, GROOVE) and len(labels) > 1:
+        labels[0] = INTRO
+
     # A short, quieter section right before a drop that shows build signs is the build.
     # (Neither analyzer labels builds; the boundary in front of the drop is the clue.)
     for i in range(len(spans) - 1):
@@ -229,25 +250,32 @@ def to_sections(raw: RawStructure, f: BarFeatures, duration: float, source: str 
         rising = signs["onsets"] or signs["high"] or signs["centroid"]
         # Something must rise (a flat kickless stretch is a breakdown). At the very
         # start, a kick intro adding hats rises too, so there the kick/bass must also drop out.
-        if rising and (i > 0 or signs["low_out"]):
+        # An 8-bar phrase straight into a drop may just pull the kick out, riser or not (dnb).
+        if (rising and (i > 0 or signs["low_out"])) or (i > 0 and b - a <= 8 and signs["low_out"]):
             labels[i], sources[i] = BUILD, DERIVED
 
     # Merge neighbours with the same label, find builds, then merge again.
     runs = _merge([(a, b, labels[i], sources[i]) for i, (a, b, _) in enumerate(spans)])
     with_builds: list[tuple[int, int, str, str]] = []
+    first_drop = next((i for i, r in enumerate(runs) if r[2] == DROP), None)
     for i, (a, b, lab, src) in enumerate(runs):
         nxt = runs[i + 1][2] if i + 1 < len(runs) else None
         if nxt == DROP and lab not in (DROP, BUILD):
             s = detect_build(f, b, a)
             if s is not None and s <= a and lab == INTRO:
                 s = None  # never relabel the whole intro: DJs mix on it
+            if s is None and i + 1 == first_drop and b - a >= 8 + MIN_BARS and b < n and \
+                    f.energy[b] - float(f.energy[b - 8:b].mean()) >= 0.3 and \
+                    float(f.energy[b - 3:b].min()) < 0.6 * float(f.energy[b - 8:b - 3].mean()):
+                s = b - 8  # a phrase ending in a gap before a big first drop is its build, riser or not
             if s is not None:
                 if s > a:
                     with_builds.append((a, s, lab, src))
                 with_builds.append((s, b, BUILD, DERIVED))
                 continue
         with_builds.append((a, b, lab, src))
-    merged = _absorb_short(_merge(_teases(with_builds)))
+    teased, _tease_cuts = _teases(_after_drop_pauses(_edge_labels(with_builds)))
+    merged = _absorb_short(_merge(teased))
     # Merging same-label neighbours above keeps the labels clean, but the boundaries the
     # model found inside them (a long drop changing at its 16-bar phrase) are exactly where
     # DJs cue. Keep them as parts of the section.
@@ -259,7 +287,8 @@ def to_sections(raw: RawStructure, f: BarFeatures, duration: float, source: str 
     out = []
     for a, b, lab, src in merged:
         counts[lab] = counts.get(lab, 0) + 1
-        for part, (pa, pb) in enumerate(_split(a, b, cuts), 1):
+        # A build is one section, teases included (the DJ hears one long build): no parts.
+        for part, (pa, pb) in enumerate(_split(a, b, cuts if lab != BUILD else []), 1):
             out.append(Section(
                 lab, counts[lab], pa, pb, 0.0 if pa == 0 else float(bars[pa]), float(ends[pb - 1]),
                 round(float(f.energy[pa:pb].mean()), 4), src, total.get(lab, 0) > 1, part,
@@ -299,15 +328,42 @@ def spans_of(sections: list[Section]) -> list[tuple[int, int, str]]:
     return [(s.start_bar, s.end_bar, s.label) for s in sections]
 
 
-def _teases(spans: list[tuple[int, int, str, str]]) -> list[tuple[int, int, str, str]]:
-    """A short "drop" between two builds is a tease: the music says drop, then builds again
-    before the real one. Label it a build too (it stays visible as a part of the build)."""
+def _edge_labels(spans: list[tuple[int, int, str, str]]) -> list[tuple[int, int, str, str]]:
+    """Intro only at the start, outro only at the end: a mid-track "intro" or "outro" (the
+    model hearing a sparse stretch) becomes a breakdown or groove."""
     out = list(spans)
+    lead = next((i for i, x in enumerate(out) if x[2] != INTRO), len(out))
+    tail = next((i for i in range(len(out) - 1, -1, -1) if out[i][2] != OUTRO), -1)
+    for i, (a, b, lab, src) in enumerate(out):
+        if (lab == INTRO and i > lead) or (lab == OUTRO and i < tail):
+            out[i] = (a, b, GROOVE, src)
+    return out
+
+
+def _after_drop_pauses(spans: list[tuple[int, int, str, str]]) -> list[tuple[int, int, str, str]]:
+    """A 4-bar "build" within 4 bars after a drop is the pause of a fake drop, not a build."""
+    out = list(spans)
+    for i, (a, b, lab, src) in enumerate(out):
+        if lab == BUILD and b - a <= 4:
+            prev = [x for x in out[max(0, i - 2):i]]
+            near_drop = prev and (prev[-1][2] == DROP or (len(prev) == 2 and prev[0][2] == DROP and
+                                                            prev[1][1] - prev[1][0] <= 4))
+            if near_drop:
+                out[i] = (a, b, GROOVE, src)
+    return out
+
+
+def _teases(spans: list[tuple[int, int, str, str]]) -> tuple[list[tuple[int, int, str, str]], list[int]]:
+    """A short "drop" between two builds is a tease: the music says drop, then builds again
+    before the real one. Label it a build too; returns the spans and where each tease starts
+    and ends (so it stays visible as a part of the build)."""
+    out, cuts = list(spans), []
     for i in range(1, len(out) - 1):
         a, b, lab, _src = out[i]
         if lab == DROP and b - a <= 8 and out[i - 1][2] == BUILD and out[i + 1][2] == BUILD:
             out[i] = (a, b, BUILD, DERIVED)
-    return out
+            cuts += [a, b]
+    return out, cuts
 
 
 def _split(a: int, b: int, cuts: list[int]) -> list[tuple[int, int]]:

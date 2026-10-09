@@ -68,7 +68,8 @@ def _features(energy, low=None):
 def test_snap_prefers_phrase_grid():
     bars = np.arange(64) * 2.0
     assert labels.snap_bar(2 * 15.2, bars) == 16  # one bar off the phrase: snap to it
-    assert labels.snap_bar(2 * 13.0, bars) == 13  # three bars off: keep the downbeat
+    assert labels.snap_bar(2 * 13.0, bars) == 12  # three bars off the 8-bar line: nearest 4-bar line
+    assert labels.snap_bar(2 * 14.0, bars) == 12  # halfway: the earlier line
 
 
 def test_allin1_labels_map_to_dj_labels():
@@ -447,16 +448,17 @@ def test_shake_that_is_all_correct():
     # Ship Wrek - Shake That: confirmed correct; the last drop runs to the end (trailing
     # silence after the music doesn't make it a groove).
     secs, _, _ = _real("shake_that")
-    assert _names(secs) == [("Breakdown 1", 1), ("Build 1", 13), ("Drop 1", 21), ("Drop 1 b", 29), ("Drop 1 c", 37),
-                            ("Drop 1 d", 45), ("Breakdown 2", 53), ("Build 2", 61), ("Drop 2", 69), ("Drop 2 b", 77),
+    assert _names(secs) == [("Intro", 1), ("Build 1", 13), ("Drop 1", 21), ("Drop 1 b", 29), ("Drop 1 c", 37),
+                            ("Drop 1 d", 45), ("Breakdown", 53), ("Build 2", 61), ("Drop 2", 69), ("Drop 2 b", 77),
                             ("Drop 2 c", 85)]
 
 
 def test_tease_between_builds_is_a_build():
     spans = [(0, 16, BUILD, "derived"), (16, 24, DROP, "model"), (24, 32, BUILD, "derived"), (32, 64, DROP, "model")]
-    assert [s[2] for s in labels._teases(spans)] == [BUILD, BUILD, BUILD, DROP]
+    out, cuts = labels._teases(spans)
+    assert [s[2] for s in out] == [BUILD, BUILD, BUILD, DROP] and cuts == [16, 24]
     long_drop = [(0, 16, BUILD, "d"), (16, 48, DROP, "m"), (48, 56, BUILD, "d"), (56, 64, DROP, "m")]
-    assert labels._teases(long_drop) == long_drop  # a real 32-bar drop isn't a tease
+    assert labels._teases(long_drop) == (long_drop, [])  # a real 32-bar drop isn't a tease
 
 
 # ------------------------------------------------------------- corrections
@@ -515,3 +517,55 @@ def test_label_accuracy_and_correction_agreement():
                                           [72, len(REAL["krazka"]["bars"]["energy"]), GROOVE]])
     labels_ok, bounds_ok = benchmark.correction_agreement(fx)
     assert labels_ok > 0.95 and bounds_ok == 1.0  # the rules already match this track
+
+
+# DJ feedback on the 21-track test set (2026-10-09).
+def _whole(name):
+    secs, _, _ = _real(name)
+    return secs, labels.whole(secs)
+
+
+def test_sections_come_in_multiples_of_four_bars():
+    for name in REAL:
+        secs, _, _ = _real(name)
+        inner = secs[1:-1]  # the first can include a pickup, the last runs to the end of the file
+        assert all(s.bars % 4 == 0 for s in inner), (name, [(s.name, s.bars) for s in inner if s.bars % 4])
+
+
+def test_the_sound_second_build_after_the_breakdown():
+    _, w = _whole("the_sound")
+    assert any(s.label == BREAKDOWN and s.start_bar + 1 == 49 for s in w)
+    b2 = [s for s in w if s.label == BUILD][1]
+    assert (b2.start_bar + 1, b2.bars) == (57, 8)
+    assert next(s for s in w if s.start_bar == b2.end_bar).label == DROP
+
+
+def test_made_in_russia_builds():
+    _, w = _whole("made_in_russia")
+    builds = [(s.start_bar + 1, s.bars) for s in w if s.label == BUILD]
+    assert builds[0] == (25, 8)  # confirmed
+    assert len(builds) == 2  # the second build is one section, not three
+
+
+def test_fuck_this_build_before_drop_two():
+    _, w = _whole("fuck_this")
+    assert any(s.label == BUILD and (s.start_bar + 1, s.bars) == (72, 8) for s in w)
+
+
+def test_lets_get_ill_is_all_correct():
+    secs, _ = _whole("lets_get_ill")
+    assert _names(secs) == [("Intro", 1), ("Build 1", 10), ("Drop 1", 18), ("Drop 1 b", 26), ("Build 2", 34),
+                            ("Drop 2", 42), ("Breakdown", 50), ("Build 3", 58), ("Drop 3", 66), ("Drop 3 b", 74)]
+
+
+def test_stutter_has_two_builds():
+    _, w = _whole("stutter")
+    assert sum(1 for s in w if s.label == BUILD) == 2
+
+
+def test_no_balance_build_and_nourishing_first_build():
+    _, w = _whole("no_balance")
+    assert any(s.label == BUILD and (s.start_bar + 1, s.bars) == (11, 8) for s in w)
+    _, w = _whole("nourishing_souls")
+    first_drop = next(s for s in w if s.label == DROP)
+    assert any(s.label == BUILD and s.end_bar == first_drop.start_bar for s in w)

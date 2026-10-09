@@ -302,6 +302,14 @@ Defaults from section 9 of the brief are used unless noted.
   (K Motionz – *Only You*). A build may start a bar or two before the riser, when the kick fades early.
 - These cases are regression tests (`tests/fixtures/real_tracks.json`: per-bar features and allin1 output,
   no audio), with the DJ's verdicts in the test names.
+- **Sections come in multiples of 4 bars**: every boundary snaps to the track's 4-bar grid (8-bar line
+  preferred within a bar; halfway goes to the earlier line, since the model marks changes slightly late).
+- Opening sections are the Intro; "Intro"/"Outro" only at the edges; near-silence mid-track is a Breakdown.
+- A build is one section, teases included; a 4-bar "build" right after a drop is a fake drop's pause.
+- allin1's own labels count as evidence: a "verse" must be at the very top to be a drop (GOT REAL's loud
+  opening groove), an "inst" is judged like a chorus (in dance music it's usually the drop).
+- An 8-bar phrase straight into a drop that pulls the kick out is a build, riser or not; before a big first
+  drop, the phrase that ends in a gap is the build (drum & bass: *No Balance*, *Nourishing Souls*).
 - Sections shorter than 4 bars (except builds) merge into a neighbour.
 - Boundaries the model finds *inside* a section (a 32-bar drop changing at bar 16) are kept as **parts**
   ("Drop 1", "Drop 1 b") instead of being merged away: on 10 hand-cued tracks, merging them dropped the share of
