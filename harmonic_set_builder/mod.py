@@ -40,7 +40,7 @@ def page(db_path, config_dir: Path, data_dir: Path):
 
 
 class SetBuilder:
-    name, version = "set-builder", "0.2.0"
+    name, version = "set-builder", "0.2.1"
     owns = Owns()  # read-only
 
     def plan(self, con):
