@@ -349,9 +349,9 @@ class PhrasesView(QWidget):
         self.bar.setMaximumWidth(180)
         self.bar.setTextVisible(True)
         self.bar.hide()
-        self.export_btn = QPushButton("Export cues to Mixxx…")
-        self.export_btn.setToolTip("Write sections into Mixxx as hot cues and intro/outro markers "
-                                   "(dry run first; Mixxx must be closed)")
+        self.export_btn = QPushButton("Preview cues for Mixxx…")
+        self.export_btn.setToolTip("Show the hot cues and intro/outro markers these sections would make in Mixxx "
+                                   "(preview only; nothing is written)")
         self.export_btn.clicked.connect(self._export)
 
         self.import_btn = QPushButton("Import…")
@@ -1100,21 +1100,22 @@ def _h(s: str) -> str:
 
 
 class CueExportDialog(QDialog):
-    """Dry run first; writing needs Mixxx closed and an explicit confirmation."""
+    """Dry run only: as a Cratekeeper mod this can't write cues yet (see data/mixxx_cues.py)."""
 
     def __init__(self, view: PhrasesView, tracks: list[Track]):
         super().__init__(view)
         self.view, self.tracks = view, tracks
         self.ctrl = view.ctrl
         self.plans: list[mixxx_cues.TrackPlan] = []
-        self.setWindowTitle("Export cues to Mixxx")
+        self.setWindowTitle("Preview cues for Mixxx")
         self.resize(760, 560)
         s = self.ctrl.settings
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel(
             f"<b>{len(tracks)} analyzed track(s)</b> → Mixxx library <code>{_h(str(self.ctrl.db_path))}</code><br>"
             "Each section start becomes a labeled, colored hot cue (labels start with ◆); the Intro and Outro sections "
-            "set Mixxx's intro/outro markers. Your own cues are never changed: hot cues only go into empty slots."))
+            "set Mixxx's intro/outro markers. Your own cues are never changed: hot cues only go into empty slots.<br>"
+            "<i>Preview only: writing cues through Cratekeeper isn't supported yet.</i>"))
         form = QFormLayout()
         self.max_hot = QSpinBox(minimum=1, maximum=mixxx_cues.MAX_HOTCUES, value=s.max_hotcues)
         self.max_hot.setToolTip("Hot cue slots this may use (Mixxx shows 8 by default)")
@@ -1136,9 +1137,6 @@ class CueExportDialog(QDialog):
         bb = QDialogButtonBox(QDialogButtonBox.Close)
         self.plan_btn = bb.addButton("Dry run", QDialogButtonBox.ActionRole)
         self.plan_btn.clicked.connect(self._plan)
-        self.write_btn = bb.addButton("Write to Mixxx…", QDialogButtonBox.ActionRole)
-        self.write_btn.setEnabled(False)
-        self.write_btn.clicked.connect(self._write)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
         for w in (self.max_hot, self.replace, self.complete):
@@ -1146,7 +1144,6 @@ class CueExportDialog(QDialog):
         self._plan()
 
     def _invalidate(self, *_):
-        self.write_btn.setEnabled(False)
         self.out.setPlainText("Options changed: press Dry run again.")
 
     def _plan(self) -> None:
@@ -1168,32 +1165,3 @@ class CueExportDialog(QDialog):
         for p in self.plans:
             lines += p.lines() + [""]
         self.out.setPlainText("\n".join(lines))
-        self.write_btn.setEnabled(n > 0)
-
-    def _write(self) -> None:
-        n = sum(len(p.ops) for p in self.plans)
-        if mixxx_cues.mixxx_running():
-            QMessageBox.warning(self, "Mixxx is running",
-                                "Close Mixxx first: it caches tracks and would overwrite the new cues.")
-            return
-        if QMessageBox.question(
-                self, "Write to Mixxx",
-                f"Write {n} cue change(s) into Mixxx's library?\n\nA timestamped backup of mixxxdb.sqlite is made "
-                "next to it first, and everything is written in one transaction.",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
-            return
-        try:
-            bak, inserted, deleted = mixxx_cues.apply(self.ctrl.db_path, self.plans)
-        except mixxx_cues.CueExportError as e:
-            QMessageBox.critical(self, "Not written", str(e))
-            return
-        store = self.view.store
-        paths = {p.track_id: p.path for p in self.plans}
-        for tid, cid, kind in inserted:
-            store.record_cues(tid, paths[tid], [(cid, kind)])
-        for tid, cid in deleted:
-            store.forget_cues(tid, [cid])
-        self.write_btn.setEnabled(False)
-        self.out.setPlainText(f"Written: {len(inserted)} new cue(s), {n - len(inserted) - len(deleted)} updated, "
-                              f"{len(deleted)} replaced.\n\nBackup: {bak}\n{mixxx_cues.restore_hint(bak)}")
-        self.ctrl.message.emit(f"Exported cues to Mixxx (backup {bak.name}).")

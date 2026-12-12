@@ -2,13 +2,12 @@
 
     hsb analyze [--path DIR | --mixxx-db PATH] [--force] [--relabel] [--limit N] [--backend builtin|allin1]
     hsb show TRACK
-    hsb export-cues [--dry-run] [--tracks ...] [--replace-own] [--max-hotcues N]
+    hsb export-cues [--tracks ...] [--replace-own] [--max-hotcues N]
     hsb validate --sample 20 [--out FILE.csv]
     hsb benchmark --sample 10 [--methods builtin,allin1,raveform,cuedetr]
 
-Reads Mixxx's library through the same read-only snapshot as the app. Only
-``export-cues`` without ``--dry-run`` writes to Mixxx, with every safety rule in
-``data/mixxx_cues.py``.
+Reads Mixxx's library through the same read-only snapshot as the app (via Cratekeeper).
+Nothing here writes to Mixxx; ``export-cues`` only previews (``data/mixxx_cues.py``).
 """
 from __future__ import annotations
 
@@ -227,18 +226,7 @@ def cmd_export_cues(env: Env, a) -> int:
         if p.ops or a.verbose:
             print("\n".join(p.lines()))
     print(f"\n{n_ops} change(s) planned for {sum(1 for p in plans if p.ops)} track(s) in {db}")
-    if a.dry_run or not n_ops:
-        print("Dry run: nothing was written." if a.dry_run else "Nothing to write.")
-        return 0
-    try:
-        bak, inserted, deleted = mixxx_cues.apply(db, plans)
-    except mixxx_cues.CueExportError as e:
-        sys.exit(str(e))
-    for tid, cid, kind in inserted:
-        env.store.record_cues(tid, next(p.path for p in plans if p.track_id == tid), [(cid, kind)])
-    for tid, cid in deleted:
-        env.store.forget_cues(tid, [cid])
-    print(f"Written. Backup: {bak}\n{mixxx_cues.restore_hint(bak)}")
+    print("Dry run: nothing was written (writing cues through Cratekeeper isn't supported yet).")
     return 0
 
 
@@ -450,8 +438,7 @@ def main(argv=None) -> int:
     sh = sub.add_parser("show", help="print a track's sections and energy")
     sh.add_argument("track", help="path, Mixxx track id, or part of 'Artist - Title'")
 
-    ex = sub.add_parser("export-cues", help="write sections to Mixxx as hot cues and intro/outro markers")
-    ex.add_argument("--dry-run", action="store_true", help="print the planned changes and touch nothing")
+    ex = sub.add_parser("export-cues", help="preview sections as Mixxx hot cues and intro/outro markers (writes nothing)")
     ex.add_argument("--tracks", nargs="+", help="paths, ids or 'Artist - Title' parts (default: all analyzed)")
     ex.add_argument("--replace-own", action="store_true", help="replace cues from an earlier export")
     ex.add_argument("--max-hotcues", type=int, help="hot cue slots to use (default from settings: 8)")

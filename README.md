@@ -1,4 +1,4 @@
-# Harmonic Set Builder
+# cratekeeper-set-builder (Harmonic Set Builder)
 
 A desktop companion for planning DJ sets in [Mixxx](https://mixxx.org). It suggests which track
 mixes well next — by Camelot move, mood and energy change, and BPM distance — and routes the set
@@ -8,7 +8,23 @@ BPM Δ), because the point is to build harmonic-mixing intuition.
 It is a set-preparation tool, not a live controller: it reads a **read-only snapshot** of
 Mixxx's library and exports finished sets as `.m3u8` for Mixxx's *Import Playlist*.
 
-## Run
+It is a [Cratekeeper](https://github.com/druppin/cratekeeper) mod: installed next to Cratekeeper it
+becomes the **set-builder** tab of the dashboard (`python -m cratekeeper dashboard`). It claims
+nothing (`Owns()`), writes nothing to Mixxx's database, and reads the library only through
+Cratekeeper (`cratekeeper.db.connect`, read-only), from the path in Cratekeeper's config. Sets and
+analysis stay in the app's own folders, so the tab and the standalone app share them.
+
+## As a Cratekeeper mod
+
+```bash
+pip install git+https://github.com/druppin/cratekeeper-set-builder   # into Cratekeeper's environment
+python -m cratekeeper dashboard
+```
+
+The tab saves the open set when the dashboard quits. *File → Choose Mixxx library…* still works
+there, but Cratekeeper's library is used again the next time the tab opens.
+
+## Run standalone
 
 ```bash
 python -m venv .venv
@@ -89,9 +105,9 @@ Track structure: where the intro, builds, drops, breakdowns and outro are, from 
   (`hsb analyze --relabel`).
 - Bars come from **Mixxx's own beat grid** when the track has one (decoded from `library.beats`), so section
   starts, transition points and exported cues sit on Mixxx's beats. Otherwise allin1's beats or detected beats.
-- **Export cues to Mixxx…**: writes each section start as a labeled, colored hot cue (`◆ Drop 1`, …) and sets
-  Mixxx's intro/outro markers from the Intro/Outro sections. A dry run is shown first; writing needs Mixxx
-  closed. See *Cue export safety* below.
+- **Preview cues for Mixxx…**: shows each section start as the labeled, colored hot cue (`◆ Drop 1`, …) it
+  would be, and Mixxx's intro/outro markers from the Intro/Outro sections. **Preview only**: see *Cue export*
+  below.
 
 ### Learn
 
@@ -119,7 +135,7 @@ the app config directory.
 .venv/bin/hsb analyze --path ~/Music/new    # a folder instead of the Mixxx library
 .venv/bin/hsb show "Chicken Soup"           # sections + an energy sparkline
 .venv/bin/hsb validate --sample 20          # analyze 20 tracks across genres → CSV to check by ear
-.venv/bin/hsb export-cues --dry-run         # what cue export would do; touches nothing
+.venv/bin/hsb export-cues                   # what cue export would do; touches nothing
 .venv/bin/hsb export-cues --tracks "Chicken Soup" --replace-own
 ```
 
@@ -201,21 +217,20 @@ Both desktop scripts write `hsb-analysis.json.gz` to the music drive: `desktop_a
    A drive plugged in after Ubuntu started isn't in `/mnt`: `sudo mkdir -p /mnt/e && sudo mount -t drvfs E: /mnt/e`.
 5. **Back on the laptop**: Phrases view → **Import…** → `hsb-analysis.json.gz` on the drive.
 
-### Cue export safety
+### Cue export
 
-The only code that writes to Mixxx's database is `data/mixxx_cues.py`, and only when you confirm a write:
+Nothing writes to Mixxx's database. Writing cues went straight into `mixxxdb.sqlite`, which a Cratekeeper
+mod must never do, and Cratekeeper's session API can't yet do what the export needs: a hot cue on a track
+that already has cues (`add_hot_cues` only fills tracks with none, and `new_cues` is cratekeeper-cue-guess's),
+or deleting a cue this tool made earlier. Until it can, `data/mixxx_cues.py` plans only:
 
-1. It refuses while Mixxx is running (Mixxx caches tracks and would overwrite the cues).
-2. It backs up `mixxxdb.sqlite` first, as `mixxxdb.sqlite.hsb-backup-<timestamp>` next to it. To undo, close
-   Mixxx and copy the backup back.
-3. Everything is written in one transaction and rolled back on any error (e.g. a slot that's no longer empty).
-4. Your cues are never changed: hot cues only go into empty slots (default slots 1–8, settable), a section that
+1. Your cues are never changed: hot cues only go into empty slots (default slots 1–8, settable), a section that
    already has one of your hot cues within 0.25 s is skipped, and only cues this tool made (label `◆ …`, ids
    remembered in the analysis DB) are ever replaced, and only with *Replace cues from my earlier exports*.
    Mixxx's analyzer sets only an intro *start* and an outro *end*; by default the export fills in the missing
    intro end / outro start and keeps yours (*Settings → Phrase analysis* turns that off). Complete markers are
    left alone.
-5. The dry run reads and computes only.
+2. The plan reads and computes only.
 
 Verified against this library (Mixxx 2.4, 2026-10-08): `cues(id, track_id, type, position, length, hotcue,
 label, color)`; type 1 hot cue, 2 main cue, 4 loop, 6 intro, 7 outro, 8 audible sound; positions in stereo
@@ -224,9 +239,9 @@ landed within 0.25 s of hot cues placed by hand.
 
 ## Hard guarantees
 
-- Mixxx's database is opened with `mode=ro` once per snapshot, copied via SQLite's backup API and
-  closed; all queries run on the copy. A test asserts the original file is byte-identical afterwards.
-  The one exception is cue export, which you ask for explicitly (see *Cue export safety*).
+- Mixxx's database is opened read-only through Cratekeeper once per snapshot, copied via SQLite's backup
+  API and closed; all queries run on the copy. Nothing writes to it (see *Cue export*). Tests assert the
+  original file is byte-identical afterwards.
 - Phrase analysis results live in the app's own `analysis.sqlite`, never in Mixxx's database.
 - Pure logic (`core/`) has no Qt imports and is fully unit-tested.
 

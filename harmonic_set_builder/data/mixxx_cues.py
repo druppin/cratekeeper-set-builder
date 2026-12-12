@@ -1,16 +1,14 @@
-"""Export detected sections to Mixxx as hot cues and intro/outro markers (spec §6).
+"""Plan hot cues and intro/outro markers from detected sections (spec §6): a dry run only.
 
-This is the only code that writes to Mixxx's database, and only on explicit
-request. Safety rules, all enforced here:
+As a Cratekeeper mod this writes nothing to Mixxx's database: Cratekeeper's session API can't
+yet put a hot cue on a track that has cues, or delete one, so writing waits on it. Reads go
+through ``cratekeeper.db.connect`` (read-only). Rules the plan keeps:
 
-1. Refuse while Mixxx is running (it caches tracks and would overwrite edits).
-2. Back up the database (timestamped copy next to it) before every write.
-3. One transaction for everything; any error rolls it all back.
-4. Never touch cues the user placed: hot cues only go into empty slots, and only
+1. Never touch cues the user placed: hot cues only go into empty slots, and only
    cues this tool created (label prefix ``◆`` or ids recorded in the analysis
    store) are ever replaced. An existing intro/outro marker is only *completed*
    (its missing end / start filled in), never moved.
-5. ``plan()`` is a dry run: it reads, computes and touches nothing.
+2. ``plan()`` reads, computes and touches nothing.
 
 Schema, verified against a real Mixxx 2.4 library (2026-10-08) and Mixxx's
 ``CueType`` enum: ``cues(id, track_id, type, position, length, hotcue, label, color)``;
@@ -25,9 +23,10 @@ import sqlite3
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
+
+from cratekeeper import db
 
 from ..analysis.labels import BREAKDOWN, BUILD, DROP, GROOVE, INTRO, OUTRO, Section, first, last
 
@@ -205,7 +204,7 @@ def read_existing(db_path: Path, track_ids: Iterable[int]) -> dict[int, list[Exi
     out: dict[int, list[ExistingCue]] = {i: [] for i in ids}
     if not ids:
         return out
-    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
+    conn = db.connect(db_path)
     try:
         _check_schema(conn)
         for i in range(0, len(ids), 500):
@@ -227,77 +226,9 @@ def _check_schema(conn: sqlite3.Connection) -> None:
                              "not writing anything.")
 
 
-def backup(db_path: Path) -> Path:
-    """Timestamped copy next to the original, e.g. mixxxdb.sqlite.hsb-backup-20261008-142233."""
-    db_path = Path(db_path)
-    dst = db_path.with_name(f"{db_path.name}.hsb-backup-{datetime.now():%Y%m%d-%H%M%S}")
-    src = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
-    try:
-        tgt = sqlite3.connect(dst)
-        try:
-            src.backup(tgt)
-        finally:
-            tgt.close()
-    finally:
-        src.close()
-    return dst
-
-
-def apply(db_path: Path, plans: Sequence[TrackPlan], *, check_running: bool = True
-          ) -> tuple[Path, list[tuple[int, int, str]], list[tuple[int, int]]]:
-    """Write the plans in one transaction. Returns (backup path, inserted (track, cue id, kind),
-    deleted (track, cue id)). Raises CueExportError without writing if anything is off."""
-    if check_running and mixxx_running():
-        raise CueExportError("Mixxx is running. Close it first: Mixxx caches tracks and would overwrite the new cues.")
-    ops = [(p, op) for p in plans for op in p.ops]
-    if not ops:
-        raise CueExportError("Nothing to write.")
-    bak = backup(db_path)
-    inserted: list[tuple[int, int, str]] = []
-    deleted: list[tuple[int, int]] = []
-    conn = sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
-    try:
-        _check_schema(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            for p, op in ops:
-                if op.action == "delete":
-                    conn.execute("DELETE FROM cues WHERE id = ? AND track_id = ?", (op.cue_id, p.track_id))
-                    deleted.append((p.track_id, op.cue_id))
-                elif op.action == "update":
-                    cur = conn.execute("UPDATE cues SET position = ?, length = ?, label = ?, color = ? "
-                                       "WHERE id = ? AND track_id = ? AND type = ?",
-                                       (op.position, op.length, op.label, op.color, op.cue_id, p.track_id, op.type))
-                    if cur.rowcount != 1:
-                        raise CueExportError(f"cue {op.cue_id} of track {p.track_id} changed since it was read")
-                else:
-                    if op.kind == "hotcue" and conn.execute(
-                            "SELECT 1 FROM cues WHERE track_id = ? AND type = ? AND hotcue = ?",
-                            (p.track_id, HOTCUE, op.hotcue)).fetchone():
-                        raise CueExportError(f"hot cue slot {op.hotcue + 1} of track {p.track_id} is no longer empty")
-                    cur = conn.execute(
-                        "INSERT INTO cues (track_id, type, position, length, hotcue, label, color) VALUES (?,?,?,?,?,?,?)",
-                        (p.track_id, op.type, op.position, op.length, op.hotcue, op.label, op.color))
-                    inserted.append((p.track_id, cur.lastrowid, op.kind))
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-    except sqlite3.Error as e:
-        raise CueExportError(f"Mixxx's database refused the write ({e}); nothing was changed. Backup: {bak}") from e
-    finally:
-        conn.close()
-    return bak, inserted, deleted
-
-
 def plan(db_path: Path, items: Sequence[tuple[int, str, str, int, Sequence[Section]]], own_ids: dict[int, set[int]],
          **opts) -> list[TrackPlan]:
     """Dry run for many tracks. ``items``: (track id, path, title, samplerate, sections)."""
     existing = read_existing(db_path, [i[0] for i in items])
     return [plan_track(tid, path, title, sr, secs, existing.get(tid, []), own_ids.get(tid, set()), **opts)
             for tid, path, title, sr, secs in items]
-
-
-def restore_hint(bak: Path) -> str:
-    return f"To undo, close Mixxx and copy {bak.name} back over {bak.name.split('.hsb-backup-')[0]}."
-

@@ -20,8 +20,10 @@ BAND_COLORS = {"safe": QColor("#5cbf5c"), "caution": QColor("#e0b030"), "danger"
 TIER_COLORS = {"smooth": QColor("#5cbf5c"), "energy": QColor("#5aa0e6"), "clash": QColor("#e05050")}
 
 
-def apply(app: QApplication) -> None:
-    app.setStyle("Fusion")
+def apply(app) -> None:
+    """On the whole app (standalone), or on one widget and its children (a Cratekeeper tab)."""
+    if isinstance(app, QApplication):
+        app.setStyle("Fusion")
     p = QPalette()
     p.setColor(QPalette.Window, BG)
     p.setColor(QPalette.WindowText, TEXT)

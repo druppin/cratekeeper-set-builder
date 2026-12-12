@@ -1,7 +1,7 @@
 """Locate Mixxx's library, snapshot it read-only, and query only the snapshot.
 
-Hard rule: Mixxx's own database is opened with ``mode=ro`` exactly once per
-snapshot, copied with SQLite's backup API, and closed immediately.
+Hard rule: Mixxx's own database is opened read-only through Cratekeeper
+(``cratekeeper.db.connect``) exactly once per snapshot, copied with SQLite's backup API, and closed immediately.
 """
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+from cratekeeper import db
 
 from ..core.camelot import from_key_id, parse_key
 from ..core.setlist import TrackRef
@@ -54,8 +56,7 @@ def snapshot(src: Path, dst_dir: Path) -> Path:
     tmp = dst.with_suffix(".tmp")
     if tmp.exists():
         tmp.unlink()
-    uri = Path(src).resolve().as_uri() + "?mode=ro"
-    source = sqlite3.connect(uri, uri=True, timeout=2.0)
+    source = db.connect(src)  # read-only, through Cratekeeper
     try:
         target = sqlite3.connect(tmp)
         try:

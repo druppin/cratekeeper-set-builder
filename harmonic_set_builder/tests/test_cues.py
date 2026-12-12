@@ -101,7 +101,7 @@ def test_no_samplerate_or_sections_skips():
     assert mc.plan_track(1, "/a", "t", SR, [], [], set()).skipped == ["not analyzed"]
 
 
-# --------------------------------------------------------- database writes
+# --------------------------------------------------------- database reads
 @pytest.fixture
 def db(tmp_path):
     p = tmp_path / "mixxxdb.sqlite"
@@ -126,43 +126,6 @@ def test_dry_run_plan_touches_nothing(db):
     assert ops(plans[0], "hotcue")[0].hotcue == 1  # slot 0 is the user's
     assert digest(db) == before
     assert not list(db.parent.glob("*.hsb-backup-*"))
-
-
-def test_apply_backs_up_writes_in_one_transaction(db, monkeypatch):
-    monkeypatch.setattr(mc, "mixxx_running", lambda: False)
-    dump = lambda p: list(sqlite3.connect(p).iterdump())  # noqa: E731
-    before = dump(db)
-    plans = mc.plan(db, [(1, "/a", "A", SR, SECTIONS)], {})
-    bak, inserted, deleted = mc.apply(db, plans)
-    assert bak.name.startswith("mixxxdb.sqlite.hsb-backup-") and dump(bak) == before
-    c = sqlite3.connect(db)
-    rows = c.execute("SELECT type, position, length, hotcue, label FROM cues ORDER BY id").fetchall()
-    assert rows[0] == (1, pos(10.0), 0, 0, "")  # the user's hot cue is untouched
-    assert rows[1][:2] == (6, pos(0.3)) and rows[1][2] == pytest.approx(pos(32.0) - pos(0.3))
-    assert len([r for r in rows if r[0] == 1]) == 8
-    assert {k for _, _, k in inserted} == {"hotcue", "outro"} and not deleted
-
-
-def test_apply_refuses_while_mixxx_runs(db, monkeypatch):
-    monkeypatch.setattr(mc, "mixxx_running", lambda: True)
-    before = digest(db)
-    with pytest.raises(mc.CueExportError, match="Mixxx is running"):
-        mc.apply(db, mc.plan(db, [(1, "/a", "A", SR, SECTIONS)], {}))
-    assert digest(db) == before
-
-
-def test_apply_rolls_back_when_a_slot_was_taken(db, monkeypatch):
-    monkeypatch.setattr(mc, "mixxx_running", lambda: False)
-    plans = mc.plan(db, [(1, "/a", "A", SR, SECTIONS)], {})
-    c = sqlite3.connect(db)
-    c.execute("INSERT INTO cues (track_id, type, position, hotcue) VALUES (1, 1, 5, 4)")  # user adds hot cue 5
-    c.commit()
-    count = c.execute("SELECT COUNT(*) FROM cues").fetchone()[0]
-    c.close()
-    with pytest.raises(mc.CueExportError, match="no longer empty"):
-        mc.apply(db, plans)
-    c = sqlite3.connect(db)
-    assert c.execute("SELECT COUNT(*) FROM cues").fetchone()[0] == count  # nothing half-written
 
 
 def test_refuses_unexpected_schema(tmp_path):

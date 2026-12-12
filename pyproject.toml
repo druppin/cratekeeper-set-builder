@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "harmonic-set-builder"
-version = "0.1.0"
+name = "cratekeeper-set-builder"
+version = "0.2.0"
 description = "Plan harmonic DJ sets from a Mixxx library: Camelot moves, energy and BPM, with routes to the tracks you want to reach."
+license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["PySide6>=6.5", "pyqtgraph>=0.13.3", "numpy", "librosa>=0.10"]
+dependencies = ["cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.10.0", "PySide6>=6.5", "pyqtgraph>=0.13.3", "numpy", "librosa>=0.10"]
 
 [project.optional-dependencies]
 test = ["pytest>=7", "pytest-qt>=4.2"]
@@ -15,6 +17,9 @@ test = ["pytest>=7", "pytest-qt>=4.2"]
 [project.scripts]
 harmonic-set-builder = "harmonic_set_builder.__main__:main"
 hsb = "harmonic_set_builder.cli:main"
+
+[project.entry-points."cratekeeper.mods"]
+set-builder = "harmonic_set_builder.mod:mod"
 
 [tool.setuptools.packages.find]
 include = ["harmonic_set_builder*"]

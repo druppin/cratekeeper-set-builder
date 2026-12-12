@@ -402,7 +402,7 @@ def test_cue_export_dialog_dry_run(win, tmp_path, monkeypatch):
     win.ctrl.db_path = db
     dlg = CueExportDialog(win.phrases, [t])
     text = dlg.out.toPlainText()
-    assert "DRY RUN" in text and "hot cue 2 “Drop”" in text and dlg.write_btn.isEnabled()
+    assert "DRY RUN" in text and "hot cue 2 “Drop”" in text
     assert db.read_bytes() == before
 
 
