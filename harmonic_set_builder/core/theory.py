@@ -125,6 +125,15 @@ _WHY = {
           "still works, but two notes change, which the ear hears as a clear step up in energy.",
     "−2": "Two steps anticlockwise: the home note falls a whole tone. Five of seven notes are shared; two "
           "notes change, which reads as a deliberate drop in energy.",
+    "+3": "Three steps clockwise (camelotwheel.org calls it Parallel Key Upper). Four of seven notes are shared, "
+          "so it's a bolder jump than +2: mix on a phrase boundary and keep the blend short.",
+    "−3": "Three steps anticlockwise (camelotwheel.org's Parallel Key Downer): the home note rises a minor third. "
+          "Four of seven notes are shared; a clear change of colour that reads as a drop in energy.",
+    "+4": "Four steps clockwise (camelotwheel.org's Related Key): the home note rises a major third. Only three "
+          "of seven notes are shared, so it's a gamble: it can sound fresh, or rub during a long blend.",
+    "Compatible tone": "Minor to the major three steps anticlockwise, or major to the minor three steps clockwise "
+                       "(camelotwheel.org's Compatible Tone). Four of seven notes are shared, but the home notes are "
+                       "a tritone apart, so it works best over a short blend.",
     "Semitone up": "Seven steps clockwise lands one semitone above. Only two notes are shared, so a long blend "
                    "would clash. Used as a cut on a phrase boundary, it's the classic \"key change\" lift: "
                    "everything suddenly sits higher.",
@@ -149,6 +158,10 @@ _TIPS = {
     "Diagonal up (to minor)": "Lifts the energy while turning the mood more serious.",
     "+2": "Mix on a phrase boundary and keep the blend shorter than with a smooth move.",
     "−2": "Mix on a phrase boundary; works well to reset after a peak.",
+    "+3": "Mix on a phrase boundary, as with +2, but blend for less time.",
+    "−3": "Good after a peak; mix on a phrase boundary with a short blend.",
+    "+4": "Try it in headphones first; if it rubs, cut rather than blend.",
+    "Compatible tone": "Keep the overlap short and let drums carry the blend.",
     "Semitone up": "Cut or swap at a drop rather than blending melodic parts.",
     "Semitone down": "Cut on a phrase boundary; avoid overlapping melodies.",
     "Tritone": "If you must, mix only drums: kill the mids/highs of the outgoing track or cut cleanly.",

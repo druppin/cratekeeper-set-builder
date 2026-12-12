@@ -295,7 +295,7 @@ def test_learn_explore_explains_a_move(win):
     html = lv.explain_box.toHtml()
     assert "+1" in html and "6 of 7 notes" in html and "F→F#" in html
     assert lv.hear_move.isEnabled()
-    assert lv.moves_table.rowCount() == 6  # strict fixture: only the six smooth moves from 8A
+    assert lv.moves_table.rowCount() == 7  # strict fixture: only the seven smooth moves from 8A
     assert lv.wheel.from_key == Key(8, "A") and lv.wheel.to_key == Key(9, "A")
 
 

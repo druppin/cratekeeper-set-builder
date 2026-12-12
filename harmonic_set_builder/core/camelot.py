@@ -125,7 +125,8 @@ class MoveDef:
 # Energy deltas calibrated to camelotwheel.org's Interactive Set Builder
 # (app.js getHarmonicMatches/getEnergyScore, read 2026-10-07): mode flips and
 # diagonals score 0, ±2 scores ±3, +7 wheel steps (semitone up) scores +2.
-# Semitone down is not offered there; it mirrors semitone up.
+# Semitone down is not offered there; it mirrors semitone up. Also from there (re-read 2026-12-11):
+# Compatible Tone (A -3 to B, B +3 to A), Parallel Key ±3 (±2) and Related Key +4 (0); -4 isn't offered.
 DEFAULT_MOVES: dict[str, MoveDef] = {
     m.name: m
     for m in [
@@ -140,6 +141,10 @@ DEFAULT_MOVES: dict[str, MoveDef] = {
         MoveDef("Diagonal up (to minor)", "Lift + darken", SMOOTH, 0),
         MoveDef("+2", "Energy boost (whole step up)", ENERGY, 3),
         MoveDef("−2", "Energy drop (whole step down)", ENERGY, -3),
+        MoveDef("Compatible tone", "Colour change", SMOOTH, 0),
+        MoveDef("+3", "Lift (parallel key upper)", ENERGY, 2),
+        MoveDef("−3", "Drop (parallel key downer)", ENERGY, -2),
+        MoveDef("+4", "Related key (a gamble)", ENERGY, 0),
         MoveDef("Semitone up", "Big lift (key change)", ENERGY, 2),
         MoveDef("Semitone down", "Big drop", ENERGY, -2),
         MoveDef("Tritone", "Tritone clash", CLASH, None),
@@ -171,12 +176,14 @@ def move_name(k1: Key, k2: Key) -> str:
     d = wheel_distance(k1.number, k2.number)
     if k1.mode == k2.mode:
         return {
-            0: "Same key", 1: "+1", -1: "−1", 2: "+2", -2: "−2",
+            0: "Same key", 1: "+1", -1: "−1", 2: "+2", -2: "−2", 3: "+3", -3: "−3", 4: "+4",
             -5: "Semitone up", 5: "Semitone down", 6: "Tritone",
         }.get(d, "Off-key")
     if k1.mode == MINOR:  # A -> B
-        return {0: "Relative major", 1: "Diagonal up", -1: "Diagonal down (to major)", 6: "Tritone"}.get(d, "Off-key")
-    return {0: "Relative minor", -1: "Diagonal down", 1: "Diagonal up (to minor)", 6: "Tritone"}.get(d, "Off-key")
+        return {0: "Relative major", 1: "Diagonal up", -1: "Diagonal down (to major)", -3: "Compatible tone",
+                6: "Tritone"}.get(d, "Off-key")
+    return {0: "Relative minor", -1: "Diagonal down", 1: "Diagonal up (to minor)", 3: "Compatible tone",
+            6: "Tritone"}.get(d, "Off-key")
 
 
 def classify(

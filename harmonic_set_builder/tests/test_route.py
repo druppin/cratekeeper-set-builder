@@ -6,7 +6,8 @@ from .helpers import tr
 STRICT = Settings(energy_moves_in_key=False)
 
 A = tr(1, "8A")
-T = tr(2, "11A")  # 8A -> 11A is off-key
+T = tr(2, "11A")  # 8A -> 11A is +3: a clash only when energy moves count as clashes (STRICT)
+T_OFF = tr(2, "10B")  # 8A -> 10B is off-key; 9A (diagonal) or 10A (relative major) bridges it
 N9 = tr(3, "9A")
 N10 = tr(4, "10A")
 N10_FAST = tr(5, "10A", bpm=140)  # danger BPM: never an edge
@@ -19,9 +20,9 @@ def test_direct_is_one_hop():
 
 
 def test_shortest_with_energy_moves():
-    r = find_route(A, T, LIB, Settings())
+    r = find_route(A, T_OFF, LIB, Settings())
     assert r.hops == 2 and len(r.slots) == 1
-    assert set(r.slots[0].candidates) == {3, 4}  # 9A (+1 then +2) or 10A (+2 then +1)
+    assert set(r.slots[0].candidates) == {3, 4}  # 9A (+1 then diagonal) or 10A (+2 then relative major)
     assert [str(k) for k in r.slots[0].keys] == ["9A", "10A"]
 
 
@@ -62,13 +63,13 @@ def test_hop_cap():
 
 
 def test_fallback_to_library():
-    r = find_route_with_fallback(A, T, [A, T], LIB, Settings())
+    r = find_route_with_fallback(A, T_OFF, [A, T_OFF], LIB, Settings())
     assert r and r.from_library and r.slots[0].from_library
 
 
 def test_unknown_key_tracks_excluded():
-    lib = [A, T, tr(3, None), tr(4, "10A", bpm=None)]
-    assert find_route(A, T, lib, Settings()) is None
+    lib = [A, T_OFF, tr(3, None), tr(4, "10A", bpm=None)]
+    assert find_route(A, T_OFF, lib, Settings()) is None
 
 
 def test_half_time_edge():

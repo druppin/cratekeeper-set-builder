@@ -273,8 +273,11 @@ Defaults from section 9 of the brief are used unless noted.
 - Diagonals count in all four directions: besides the brief's A n→B n+1 and B n→A n−1, the
   A n→B n−1 (*Diagonal down (to major)*, "Settle + brighten") and B n→A n+1 (*Diagonal up (to minor)*,
   "Lift + darken") moves share six of seven notes too and are Smooth, energy 0 as on camelotwheel.org.
-- Moves the site allows but the brief's table does not (±3 "parallel", +4 "related", A n→B n−3
-  "compatible tone") are **off-key clashes** here, per the brief.
+- Moves the site allows but the brief's table did not are **in key** too (since 2026-12-11; before, they
+  were off-key clashes per the brief): ±3 (site: "Parallel Key", Energy move, ±2), +4 ("Related Key",
+  Energy move, 0) and A n→B n−3 / B n→A n+3 ("Compatible Tone", Smooth, 0). This matches
+  cratekeeper-suggest-next's key groups. −4 and the true parallel key (A n→B n+3) are still clashes, as
+  the site doesn't offer them.
 - Mixxx specifics confirmed against a real library: `key_id` 1–12 = C…B major, 13–24 = C…B minor;
   `library.location` is a `track_locations.id`; `Playlists.hidden` 0 = normal, 1 = Auto DJ,
   2 = history, −1 = internal placeholder (never shown).

@@ -3,8 +3,8 @@
   "site_scores": {
     "same key": 0, "+1": 1, "-1": -1, "mode flip (relative)": 0, "diagonal ±1 + flip": 0,
     "+2": 3, "-2": -3, "+7 wheel (site calls it 'Tritone Jump'; musically a semitone up)": 2,
-    "±3 same mode (parallel)": "±2 (this app: off-key clash)", "+4 same mode": "0 (this app: off-key clash)",
-    "A n -> B n-3 / B n -> A n+3 (compatible tone)": "0 (this app: off-key clash)",
+    "±3 same mode (parallel)": "±2 (this app too, since 2026-12-11)", "+4 same mode": "0 (this app too, since 2026-12-11)",
+    "A n -> B n-3 / B n -> A n+3 (compatible tone)": "0 (this app: Smooth, since 2026-12-11)",
     "diagonals in all four directions (A n -> B n±1, B n -> A n±1)": 0
   },
   "note": "Site chart is cumulative from 0. Values below are the site's chart values for sequences whose moves exist in both models.",

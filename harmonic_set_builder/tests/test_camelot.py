@@ -84,7 +84,13 @@ def test_every_pair_classified():
         ("8A", "2A", "Tritone", CLASH, None),
         ("12A", "1A", "+1", SMOOTH, 1),
         ("1B", "12A", "Diagonal down", SMOOTH, 0),
-        ("8A", "11A", "Off-key", CLASH, None),
+        ("8A", "11A", "+3", ENERGY, 2),  # camelotwheel.org: Parallel Key Upper
+        ("8A", "5A", "−3", ENERGY, -2),
+        ("8A", "12A", "+4", ENERGY, 0),  # Related Key
+        ("8A", "4A", "Off-key", CLASH, None),  # -4 isn't offered there
+        ("8A", "5B", "Compatible tone", SMOOTH, 0),
+        ("8B", "11A", "Compatible tone", SMOOTH, 0),
+        ("8A", "11B", "Off-key", CLASH, None),  # the parallel major isn't offered there
         ("8A", "7B", "Diagonal down (to major)", SMOOTH, 0),
         ("8B", "9A", "Diagonal up (to minor)", SMOOTH, 0),
         ("1A", "12B", "Diagonal down (to major)", SMOOTH, 0),
