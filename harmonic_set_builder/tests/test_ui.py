@@ -313,6 +313,21 @@ def test_learn_quiz_scores_and_remembers(win):
     assert win.ctrl.config.get("learn")["stats"]["asked"] == 2
 
 
+def test_learn_quiz_restored_at_startup_stays_quiet(win, qtbot, monkeypatch):
+    from harmonic_set_builder.core import quiz
+    from harmonic_set_builder.ui.learn import LearnView
+
+    win.ctrl.config.set("learn", {"tab": 1, "kinds": [quiz.EAR], "use_library": False})
+    played = []
+    monkeypatch.setattr(LearnView, "_play_pair", lambda self, *a: self is lv and played.append(a))
+    lv = LearnView(win.ctrl, win.preview)
+    assert lv.question is not None and lv.question.audio
+    qtbot.wait(300)
+    assert played == []
+    lv.next_question()  # a question the user asks for still plays
+    qtbot.waitUntil(lambda: len(played) == 1)
+
+
 def test_learn_reference_audio_is_written(win, tmp_path):
     lv = win.learn
     lv._play_key("chord")

@@ -83,6 +83,7 @@ class LearnView(QWidget):
         self.session = quiz.Stats()
         self.question: Optional[quiz.Question] = None
         self.answered = False
+        self._ready = False
         self.from_key: Optional[Key] = Key(8, "A")
         self.to_key: Optional[Key] = None
 
@@ -116,6 +117,7 @@ class LearnView(QWidget):
         self.tabs.setCurrentIndex(int(cfg.get("tab", 0)))
         self._refresh_explore()
         self._tab_changed(self.tabs.currentIndex())
+        self._ready = True
 
     # =============================================================== explore
     def _build_explore(self) -> QWidget:
@@ -424,7 +426,7 @@ class LearnView(QWidget):
         hint = "Click a key on the wheel to answer." if q.kind == quiz.FIND_KEY else ""
         self.feedback.setHtml(f"<p style='color:{theme.DIM.name()}'>Guess first, then see why. {hint}</p>")
         self._quiz_wheel()
-        if q.audio:
+        if q.audio and self._ready:  # not for the question restored at startup
             QTimer.singleShot(150, lambda: self._play_pair("blend", q.k1, q.k2))
 
     def _quiz_wheel(self) -> None:
