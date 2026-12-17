@@ -1,5 +1,5 @@
-"""Analyze one track end to end. Runs in a worker process (see ``ui/phrases.py``
-and ``cli.py``); returns plain dicts so results cross process boundaries."""
+"""Analyze one track end to end. Runs in a worker process (see ``cli.py``);
+returns plain dicts so results cross process boundaries."""
 from __future__ import annotations
 
 import os

@@ -274,15 +274,15 @@ def test_file_dialog_sidebar_lists_drives(qtbot, monkeypatch):
     assert d.acceptMode() == d.AcceptMode.AcceptSave
 
 
-# ------------------------------------------------------------ Phrases / Learn
+# ------------------------------------------------------------ Learn
 def test_switch_views_keeps_the_preview_bar(win):
-    assert [a.text() for a in win.view_actions] == ["Set Builder", "Phrases", "Learn"]
-    win.view_actions[2].trigger()
+    assert [a.text() for a in win.view_actions] == ["Set Builder", "Learn"]
+    win.view_actions[1].trigger()
     assert win.stack.currentWidget() is win.learn and win.preview.isVisibleTo(win)
-    win.show_view(1)
-    assert win.stack.currentWidget() is win.phrases
+    win.show_view(0)
+    assert win.stack.currentWidget() is win.top_split
     win.save_layout()
-    assert win.ctrl.config.get("ui")["view"] == 1
+    assert win.ctrl.config.get("ui")["view"] == 0
 
 
 def test_learn_explore_explains_a_move(win):
@@ -333,143 +333,3 @@ def test_learn_reference_audio_is_written(win, tmp_path):
     lv._play_key("chord")
     wavs = list((tmp_path / "learn_audio").glob("*.wav"))
     assert len(wavs) == 1 and wavs[0].read_bytes()[:4] == b"RIFF"
-
-
-def _fake_analysis(path, secs):
-    from harmonic_set_builder.analysis.labels import Section
-    from harmonic_set_builder.analysis.store import TrackAnalysis
-
-    a = TrackAnalysis(path, "0:0", "builtin==1", duration=128.0, bpm=120.0, grid="mixxx")
-    a.sections = [Section(l, 1, s, e, s * 2.0, e * 2.0, 0.5) for l, s, e in secs]
-    a.bars = [{"bar": i, "start_sec": i * 2.0, "energy": 0.5, "rms": 0, "low": 0, "high": 0, "centroid": 0,
-               "onsets": 0} for i in range(64)]
-    return a
-
-
-def test_phrases_view_shows_structure_and_transitions(win):
-    from harmonic_set_builder.ui.phrases import C_STRUCT
-    from harmonic_set_builder.ui.sources import SET_KEY
-
-    drop(win.set_model, "track", [1, 3])
-    store = win.ctrl.analysis_store
-    for tid in (1, 3):
-        store.save(_fake_analysis(win.ctrl.library.tracks[tid].location,
-                                  [("Intro", 0, 16), ("Drop", 16, 48), ("Outro", 48, 64)]))
-    win.ctrl.refresh_structure_index()
-    pv = win.phrases
-    win.show_view(1)
-    pv.set_source(SET_KEY)
-    assert pv.model.rowCount() == 2
-    assert pv.model.item(0, C_STRUCT).text() == "I16 D32 O16"
-    pv.table.selectRow(0)
-    assert pv.sections.rowCount() == 3 and pv.sections.item(1, 0).text() == "Drop"
-    pv.tabs.setCurrentIndex(1)
-    assert "Start B's 16-bar intro at A's outro" in pv.trans.toPlainText()
-    # The set builder's Structure column reads the same results.
-    col = win.set_model.col_index("structure")
-    assert win.set_model.index(0, col).data() == "I16 D32 O16"
-
-
-def test_phrases_sources_crates_playlists_and_status_filter(win):
-    from harmonic_set_builder.data.mixxx_db import Collection
-    from harmonic_set_builder.ui.sources import LIBRARY_KEY
-
-    lib = win.ctrl.library
-    lib.crates = [Collection("crate", 1, "House", [1, 2])]
-    lib.playlists = [Collection("playlist", 5, "Warmup", [3, 4, 5])]
-    win.ctrl.analysis_store.save(_fake_analysis(lib.tracks[2].location, [("Intro", 0, 16), ("Drop", 16, 64)]))
-    win.ctrl.refresh_structure_index()
-    win.ctrl.libraryChanged.emit()
-    pv = win.phrases
-    tree = pv.sources
-    labels = [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
-    assert labels[:2] == ["Current set (0)", "Library (5 · 1 ✓)"]
-    crates = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if tree.topLevelItem(i).text(0) == "Crates")
-    assert crates.child(0).text(0) == "House (2 · 1 ✓)"
-    tree.setCurrentItem(crates.child(0))  # clicking a crate lists its tracks
-    assert pv.focus_key == ("crate", 1) and pv.model.rowCount() == 2
-    pv.status_filter.setCurrentIndex(pv.status_filter.findData("new"))
-    assert pv.proxy.rowCount() == 1 and pv.count.text().startswith("1 of 2")
-    pv.status_filter.setCurrentIndex(0)
-    pv.set_source(("playlist", 5))
-    assert [pv.model.item(r, 2).text() for r in range(3)] == ["T3 9A", "T4 10A", "T5 7A"]
-    pv.set_source(LIBRARY_KEY)
-    assert pv.model.rowCount() == 5
-    win.save_layout()
-    assert win.ctrl.config.get("phrases")["source"] == list(LIBRARY_KEY)
-
-
-def test_cue_export_dialog_dry_run(win, tmp_path, monkeypatch):
-    import sqlite3
-
-    from harmonic_set_builder.ui.phrases import CueExportDialog
-
-    db = tmp_path / "mixxxdb.sqlite"
-    c = sqlite3.connect(db)
-    c.execute("CREATE TABLE cues (id INTEGER PRIMARY KEY AUTOINCREMENT, track_id INTEGER, type INTEGER, "
-              "position INTEGER, length INTEGER, hotcue INTEGER, label TEXT, color INTEGER)")
-    c.commit()
-    c.close()
-    before = db.read_bytes()
-    t = win.ctrl.library.tracks[1]
-    t.samplerate = 44100
-    win.ctrl.analysis_store.save(_fake_analysis(t.location, [("Intro", 0, 16), ("Drop", 16, 64)]))
-    win.ctrl.db_path = db
-    dlg = CueExportDialog(win.phrases, [t])
-    text = dlg.out.toPlainText()
-    assert "DRY RUN" in text and "hot cue 2 “Drop”" in text
-    assert db.read_bytes() == before
-
-
-def test_phrases_method_picker_switches_views(win):
-    t = win.ctrl.library.tracks[1]
-    a = _fake_analysis(t.location, [("Intro", 0, 16), ("Drop", 16, 64)])
-    store = win.ctrl.analysis_store
-    store.save(a)
-    store.raw_put(t.location, "allin1", a.file_hash, {"analyzer": "allin1==1.1.0", "segments": [
-        {"start": 0, "end": 40, "label": "intro"}, {"start": 40, "end": 128, "label": "chorus"}]})
-    store.raw_put(t.location, "cuedetr", a.file_hash, {"cues": [], "candidates": [[32.0, 0.9], [32.1, 0.9], [32.2, 0.8]]})
-    pv = win.phrases
-    win.show_view(1)
-    from harmonic_set_builder.ui.sources import LIBRARY_KEY
-    pv.set_source(LIBRARY_KEY)
-    pv._select_path(t.location)
-    items = [pv.method.itemData(i) for i in range(pv.method.count())]
-    assert items == ["saved", "allin1:rules", "allin1:raw", "cuedetr"]
-    assert pv.sections.item(1, 0).text() == "Drop"
-    pv.method.setCurrentIndex(items.index("allin1:raw"))
-    assert pv.sections.item(1, 0).text() == "chorus" and not pv.method_note.isHidden()
-    pv.method.setCurrentIndex(items.index("cuedetr"))
-    assert pv.sections.rowCount() == 1 and pv.sections.item(0, 0).text() == "Cue 1"
-
-
-def test_corrections_editor(win, qtbot, monkeypatch):
-    from harmonic_set_builder.ui.sources import LIBRARY_KEY
-
-    t = win.ctrl.library.tracks[1]
-    store = win.ctrl.analysis_store
-    store.save(_fake_analysis(t.location, [("Intro", 0, 16), ("Drop", 16, 64)]))
-    pv = win.phrases
-    win.show_view(1)
-    pv.set_source(LIBRARY_KEY)
-    pv._select_path(t.location)
-    pv.edit_btn.setChecked(True)
-    assert pv.editing and not pv.save_btn.isHidden() and len(pv.plot._handles) == 1
-    pv._handle_moved(0, 8 * 2.0 + 0.4)  # drag the Intro/Drop boundary to bar 8 (snaps)
-    assert pv.edit_spans == [[0, 8, "Intro"], [8, 64, "Drop"]]
-    pv.cursor_sec = 32.0  # clicked at bar 16 on the plot
-    pv._split(1)
-    pv._relabel(1, "Build")
-    assert pv.edit_spans == [[0, 8, "Intro"], [8, 16, "Build"], [16, 64, "Drop"]]
-    pv._merge(0)
-    pv._split(0)  # no cursor inside: in half
-    pv._relabel(1, "Build")
-    pv._save_edit()
-    assert store.correction(t.location) == [(0, 8, "Intro"), (8, 16, "Build"), (16, 64, "Drop")]
-    assert not pv.editing and pv.model.item(0, 8).text() == "corrected"
-    assert [pv.method.itemData(i) for i in range(pv.method.count())][:2] == ["saved", "model"]
-    from harmonic_set_builder.ui import columns as C
-    assert C.STRUCTURE[t.location] == "I8 B8 D48"
-    monkeypatch.setattr("harmonic_set_builder.ui.phrases.QMessageBox.question", lambda *a, **k: 16384)  # Yes
-    pv._revert()
-    assert store.correction(t.location) is None

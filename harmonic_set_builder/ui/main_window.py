@@ -1,7 +1,6 @@
-"""Main window with three views sharing the preview bar:
+"""Main window with two views sharing the preview bar:
 
 * Set Builder: energy graph on top; setlist + pool | track table | sources.
-* Phrases: track structure analysis, transition points, cue export.
 * Learn: the Camelot wheel, key reference audio and a quiz.
 """
 from __future__ import annotations
@@ -25,17 +24,15 @@ from .graph import EnergyGraph
 from .learn import LearnView
 from .models import RowModel, SortProxy, TrackProxy
 from .covers import CoverCache
+from ..data.paths import default_allin1_python
 from .file_dialogs import open_file, save_file
 from .models import cover_tooltip
-from .phrases import PhrasesView
 from .preview import PreviewBar
 from .settings_dialog import SettingsDialog
 from .sources import SourcesTree
 from .views import RowTable
 
 VIEWS = (("builder", "Set Builder", "Plan the set: suggestions, routes, the energy graph"),
-         ("phrases", "Phrases", "Track structure: intros, builds, drops, breakdowns, outros; transition points; "
-                                "cue export"),
          ("learn", "Learn", "The Camelot wheel explained, key reference audio, and a quiz"))
 
 
@@ -188,11 +185,10 @@ class MainWindow(QMainWindow):
             m.covers = self.covers
             self.covers.loaded.connect(m.cover_loaded)
         self.covers.loaded.connect(self._cover_loaded)
-        # ---- views: Set Builder | Phrases | Learn, sharing the preview bar
-        self.phrases = PhrasesView(ctrl, self.preview)
+        # ---- views: Set Builder | Learn, sharing the preview bar
         self.learn = LearnView(ctrl, self.preview)
         self.stack = QStackedWidget()
-        for w in (self.top_split, self.phrases, self.learn):
+        for w in (self.top_split, self.learn):
             self.stack.addWidget(w)
         central = QWidget()
         cv = QVBoxLayout(central)
@@ -707,9 +703,9 @@ class MainWindow(QMainWindow):
             self.ctrl.config.save()
 
     def _settings(self) -> None:
-        if SettingsDialog(self.ctrl.settings, self, self.phrases.allin1_python()).exec():
+        allin1 = self.ctrl.settings.allin1_python or str(default_allin1_python(self.ctrl.data_dir))
+        if SettingsDialog(self.ctrl.settings, self, allin1).exec():
             self.ctrl.settings_changed()
-            self.phrases.backend.setCurrentIndex(max(0, self.phrases.backend.findData(self.ctrl.settings.analysis_backend)))
 
     def _legend(self) -> None:
         moves = self.ctrl.settings.moves()
@@ -745,7 +741,6 @@ class MainWindow(QMainWindow):
             "filters": dict(self.proxy.filters),
             "view": self.stack.currentIndex(),
         })
-        self.phrases._save_cfg()
         self.ctrl.config.save()
 
     def restore_layout(self) -> None:
@@ -761,11 +756,9 @@ class MainWindow(QMainWindow):
         self.track_view.restore(ui.get("track_cols"))
         self.pool_toggle.setChecked(ui.get("pool_open", True))
         self._apply_filter_widgets(ui.get("filters"))
-        self.phrases.restore()
         self.show_view(int(ui.get("view", 0)))
 
     def closeEvent(self, ev) -> None:
-        self.phrases.shutdown()
         self.learn.synth.stop()
         self.ctrl.save_now()
         self.save_layout()

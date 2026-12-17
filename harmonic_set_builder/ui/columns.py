@@ -139,7 +139,7 @@ def _rating(r: Row, _n) -> str:
     return "★" * r.track.rating if r.track and r.track.rating else ""
 
 
-# Phrase-analysis summaries by file path ("I16 B8 D32 …"), kept current by the Phrases view.
+# Phrase-analysis summaries by file path ("I16 B8 D32 …"), loaded by the controller from analysis.sqlite.
 STRUCTURE: dict[str, str] = {}
 
 

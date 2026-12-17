@@ -137,6 +137,7 @@ class Controller(QObject):
 
     # --------------------------------------------------------------- sets
     def load_initial(self) -> None:
+        self.analysis_store  # opening it fills the Structure column from saved analysis (`hsb analyze`)
         sets = self.store.list_sets()
         last = self.config.get("last_set")
         ids = [s[0] for s in sets]

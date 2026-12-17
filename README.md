@@ -41,8 +41,9 @@ Tests: `.venv/bin/pytest` (UI tests run offscreen).
 
 ## Using it
 
-The window has three views (toolbar or *View* menu, **Ctrl+1 / 2 / 3**): **Set Builder**, **Phrases** and
-**Learn**. The preview bar at the bottom is shared by all three.
+The window has two views (toolbar or *View* menu, **Ctrl+1 / 2**): **Set Builder** and **Learn**. The preview
+bar at the bottom is shared by both. (The old **Phrases** view is gone; phrase analysis is command-line only,
+see *Phrase analysis from the command line*.)
 
 ### Set Builder
 
@@ -78,36 +79,7 @@ The window has three views (toolbar or *View* menu, **Ctrl+1 / 2 / 3**): **Set B
   0 = back to back). With a route open it also shows the length including the transitions still to fill.
 - **Sources**: clicking the Crates / Playlists headings folds them; the focused source stays highlighted.
 - **Structure** column (set, track table, pool): each analyzed track's sections, e.g. `I16 B8 D32 Br16 B8 D32 O16`
-  (Intro, Build, Drop, Breakdown, Groove, Outro, lengths in bars). Fills in once tracks are analyzed in Phrases.
-
-### Phrases
-
-Track structure: where the intro, builds, drops, breakdowns and outro are, from audio analysis.
-
-- The left-hand tree works like the Set Builder's Sources: **Current set**, **Library**, and foldable
-  **Crates** and **Playlists**, each with "tracks · analyzed ✓" counts (right-click → *Open as set* works here
-  too). Click one to list its tracks; search and the status filter (*Not analyzed*, *Analyzed*, *File
-  changed*, *Failed*) narrow the list, and right-clicking the header hides columns. Then
-  **Analyze selected** or **Analyze all new** (everything listed that isn't analyzed yet). Results are kept and only redone when a file changes
-  (mtime + size) or on *Re-analyze* (right-click). Analysis runs in background processes at low priority;
-  it's meant to run while Mixxx is closed, and asks first if Mixxx is open.
-- The plot shows the per-bar **energy** curve (loudness, kick/bass, highs, brightness and onset density,
-  each normalized per track) and the **kick/bass** line, with the sections shaded. Click anywhere (or
-  double-click a section) to play from there.
-- **Transitions**: for the selected track and its neighbours in the set — e.g. "Start B's 16-bar intro at
-  A's outro (bar 97)" or "Drop B's drop on A's last breakdown" — plus phrase-compatibility warnings (intro
-  shorter than the outro, phrase grids that won't line up).
-- **Set energy flow**: the set's tracks' energy curves laid end to end, overlapping at those mix points.
-- **Analyzers**: *Built-in* (default; a few seconds per track, tuned for dance music) or *allin1*
-  ([All-In-One Music Structure Analyzer](https://github.com/mir-aidj/all-in-one), a neural network; about
-  **10 minutes per 3-minute track** on this laptop's CPU). allin1 can't run on the app's Python, so it runs in
-  its own environment (see below). Its raw output is cached, so labeling can be re-tuned without re-running it
-  (`hsb analyze --relabel`).
-- Bars come from **Mixxx's own beat grid** when the track has one (decoded from `library.beats`), so section
-  starts, transition points and exported cues sit on Mixxx's beats. Otherwise allin1's beats or detected beats.
-- **Preview cues for Mixxx…**: shows each section start as the labeled, colored hot cue (`◆ Drop 1`, …) it
-  would be, and Mixxx's intro/outro markers from the Intro/Outro sections. **Preview only**: see *Cue export*
-  below.
+  (Intro, Build, Drop, Breakdown, Groove, Outro, lengths in bars). Fills in once tracks are analyzed with `hsb analyze`.
 
 ### Learn
 
@@ -169,23 +141,10 @@ clustered candidates). Model outputs are cached in `analysis.sqlite`, so re-scor
 `<app data>/benchmark/latest.json`. On a laptop CPU it takes about 15–20 minutes per track (allin1's source
 separation and 8-model pop ensemble dominate); on an NVIDIA GPU, well under a minute.
 
-### Comparing analyzers on a track
+### Corrections
 
-The Phrases view's **Show:** menu switches the plot and section list between everything saved for the selected
-track: the saved analysis, each model's raw output (allin1's pop labels, Raveform's unnamed EDM labels `r0`–`r10`
-with the model's confidence), each model run through the app's rules (rebuilt from the stored per-bar features,
-no audio needed) and CUE-DETR's cue points. Your Mixxx hot cues stay drawn on top.
-
-### Correcting sections
-
-In the Phrases view, **Edit** (next to *Show:*) lets you fix a track's sections: drag the yellow boundaries on the
-plot (they snap to bars), and right-click a section in the list to change its label, split it (at the last place
-you clicked on the plot, else in half) or merge it with a neighbour. **Save corrections** stores them in the app's
-own database, never Mixxx's. From then on they replace the analyzer's sections everywhere (Structure column, cue
-export, transition tips), survive re-analysis, travel with export/import, and show as *corrected* in the track
-list. *Show: Analyzer (before your corrections)* shows what the analyzer had; **Revert to analyzer** forgets them.
-
-Corrections are also ground truth:
+Corrections made in the removed Phrases view stay in `analysis.sqlite` and still replace the analyzer's sections
+everywhere (Structure column, cue export), and they are also ground truth:
 
 - `hsb benchmark` scores against your corrected sections where they exist (instead of hot cues), plus
   **Labels right**: the share of bars each method labels the same as you.
@@ -195,8 +154,8 @@ Corrections are also ground truth:
 
 ### Moving results between computers
 
-`hsb export-analysis FILE.json.gz` writes every analyzed track with all saved model outputs; **Import…** in the
-Phrases view (or `hsb import-analysis FILE`) loads it. Tracks match by path (`--map FROM=TO` rewrites prefixes);
+`hsb export-analysis FILE.json.gz` writes every analyzed track with all saved model outputs;
+`hsb import-analysis FILE` loads it. Tracks match by path (`--map FROM=TO` rewrites prefixes);
 the file size must match, and results take on this computer's file timestamps the first time the file is seen,
 so a drive moved between Windows and Linux doesn't trigger re-analysis. A more recent local result is kept.
 Both desktop scripts write `hsb-analysis.json.gz` to the music drive: `desktop_analyze.sh` for the library,
@@ -215,7 +174,7 @@ Both desktop scripts write `hsb-analysis.json.gz` to the music drive: `desktop_a
    `bash scripts/desktop_benchmark.sh d` runs the benchmark. Both point the laptop's paths at the drive and write
    `hsb-analysis.json.gz` to it; the benchmark also writes `hsb-benchmark-desktop.html` (timelines) and `.json`.
    A drive plugged in after Ubuntu started isn't in `/mnt`: `sudo mkdir -p /mnt/e && sudo mount -t drvfs E: /mnt/e`.
-5. **Back on the laptop**: Phrases view → **Import…** → `hsb-analysis.json.gz` on the drive.
+5. **Back on the laptop**: `hsb import-analysis` with `hsb-analysis.json.gz` from the drive.
 
 ### Cue export
 
@@ -255,7 +214,7 @@ harmonic_set_builder/
              labels (DJ labels, cleanup), store (analysis.sqlite), pipeline, batch, transitions   (no Qt)
   data/      mixxx_db (locate/snapshot/read), mixxx_cues (cue export), store (autosave), export, config, paths
   ui/        PySide6 models, views, energy graph, sources tree, controller, main window,
-             phrases (Phrases view), learn + wheel (Learn view)
+             learn + wheel (Learn view)
   cli.py     the `hsb` command
   tests/
 ```
